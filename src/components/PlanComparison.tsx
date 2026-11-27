@@ -19,7 +19,7 @@ export interface ComparisonRow {
   plan: PlanOption;
   calc: EmiCalculationResult;
   rateSource: string;
-  feeSource: string;
+  feeSource: 'screenshot' | 'estimated';
 }
 
 interface PlanComparisonProps {
@@ -37,7 +37,7 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
   const cheapest = ranked[0];
   const costliest = ranked[ranked.length - 1];
   const spread = costliest.calc.totalPaidViaEmi - cheapest.calc.totalPaidViaEmi;
-  const cheapestApr = cheapest.calc.trueEffectiveAprPercent;
+  const cheapestApr = cheapest.calc.trueNominalApr;
   const spreadSentence =
     spread < 1
       ? `The costliest option here (${costliest.plan.lenderName}, ${costliest.calc.tenureMonths}m) costs the same in total, so pick the shorter tenure to be debt-free sooner.`
@@ -49,10 +49,10 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
 
   return (
     <div className="space-y-5">
-      <section className="rounded-3xl border border-blue-950/60 bg-[#060b14] p-5">
+      <section className="rounded-3xl border border-white/10 bg-[#0b0c10] p-5">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-400">
+            <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-400">
               {ranked.length} options found in this screenshot
             </p>
             <h2 className="mt-1 text-lg font-semibold text-white">
@@ -63,22 +63,22 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
               difference below is purely the lender's rate, tenure, fee and GST. Ranked by total paid.
             </p>
           </div>
-          <div className="rounded-xl border border-blue-900/60 bg-blue-950/30 px-4 py-3">
-            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-blue-300">
+          <div className="rounded-xl border border-white/10 bg-amber-400/5 px-4 py-3">
+            <p className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-amber-300">
               <TrendingDown size={12} /> Most economical
             </p>
             <p className="mt-1 text-sm font-semibold text-white">
               {cheapest.plan.lenderName} · {cheapest.calc.tenureMonths}m
             </p>
-            <p className="mt-0.5 text-xs tabular-nums text-blue-200">
+            <p className="mt-0.5 text-xs tabular-nums text-amber-200">
               {formatINR(cheapest.calc.totalPaidViaEmi)} total ·{' '}
-              {formatPercent(cheapestApr)} p.a.
+              {formatPercent(cheapestApr)} p.a. nominal
             </p>
           </div>
         </div>
 
         <div className="mt-4 grid gap-2.5 sm:grid-cols-3">
-          <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+          <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Extra over cash price
             </p>
@@ -87,7 +87,7 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
             </p>
             <p className="mt-0.5 text-[10px] text-slate-500">Cheapest option, all charges in</p>
           </div>
-          <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+          <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Saving vs costliest
             </p>
@@ -98,7 +98,7 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                 : `${costliest.plan.lenderName} · ${costliest.calc.tenureMonths}m is the worst here`}
             </p>
           </div>
-          <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+          <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               Smallest instalment
             </p>
@@ -112,24 +112,25 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
           </div>
         </div>
 
-        <p className="mt-4 rounded-xl border border-blue-900/60 bg-[#080f1b] px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-300">
+        <p className="mt-4 rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3 text-[11.5px] leading-relaxed text-slate-300">
           <span className="font-semibold text-white">Recommendation: </span>
           take {cheapest.plan.lenderName} for {cheapest.calc.tenureMonths} months — {formatINR(
             cheapest.calc.emiBase,
           )} a month, {formatINR(cheapest.calc.totalPaidViaEmi)} in total, which is{' '}
           {formatINR(Math.max(0, cheapest.calc.hiddenExtraCostOverCash))} above the cash price at{' '}
-          {formatPercent(cheapestApr)} p.a. effective. {spreadSentence}
+          {formatPercent(cheapestApr)} p.a. nominal ({formatPercent(cheapest.calc.trueEffectiveApr)} EAR with
+          monthly compounding). {spreadSentence}
         </p>
         {overrideNote ? (
           <p className="mt-2 text-[10.5px] leading-relaxed text-amber-300">{overrideNote}</p>
         ) : null}
       </section>
 
-      <section className="overflow-hidden rounded-3xl border border-blue-950/60 bg-[#060b14]">
+      <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#0b0c10]">
         <div className="overflow-x-auto">
           <table className="w-full min-w-[820px] border-collapse text-left">
             <thead>
-              <tr className="border-b border-blue-950/70 text-[10px] uppercase tracking-wider text-slate-500">
+              <tr className="border-b border-white/10 text-[10px] uppercase tracking-wider text-slate-500">
                 <th className="px-4 py-2.5 font-semibold">Option</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Rate used</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Monthly EMI</th>
@@ -137,7 +138,7 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                 <th className="px-3 py-2.5 text-right font-semibold">GST on interest</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Total paid</th>
                 <th className="px-3 py-2.5 text-right font-semibold">Extra over cash</th>
-                <th className="px-3 py-2.5 text-right font-semibold">True APR</th>
+                <th className="px-3 py-2.5 text-right font-semibold">Nominal APR</th>
                 <th className="px-3 py-2.5" />
               </tr>
             </thead>
@@ -147,8 +148,8 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                 return (
                   <tr
                     key={row.plan.key}
-                    className={`border-b border-blue-950/40 last:border-0 ${
-                      isBest ? 'bg-blue-950/20' : 'hover:bg-[#080f1b]'
+                    className={`border-b border-white/5 last:border-0 ${
+                      isBest ? 'bg-amber-400/5' : 'hover:bg-[#101217]'
                     }`}
                   >
                     <td className="px-4 py-3">
@@ -163,12 +164,12 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                           <p className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[10.5px] text-slate-500">
                             {row.calc.tenureMonths} months
                             {row.plan.isMarkedNoCost ? (
-                              <span className="rounded-full bg-blue-950/70 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-blue-300">
+                              <span className="rounded-full bg-amber-400/10 px-1.5 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-amber-300">
                                 Advertised 0%
                               </span>
                             ) : null}
                             {isBest ? (
-                              <span className="flex items-center gap-1 rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-blue-300">
+                              <span className="flex items-center gap-1 rounded-full bg-amber-400/15 px-1.5 py-0.5 text-[9px] font-bold uppercase tracking-wide text-amber-300">
                                 <BadgeCheck size={9} /> Most economical
                               </span>
                             ) : null}
@@ -191,7 +192,10 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                       </p>
                       <p className="mt-0.5 text-[10px] text-slate-500">
                         {formatINR(row.calc.processingFeeBase)} +{' '}
-                        {formatINR(row.calc.gstOnProcessingFee)} · {row.feeSource}
+                        {formatINR(row.calc.gstOnProcessingFee)} ·{' '}
+                        {row.feeSource === 'screenshot'
+                          ? 'printed on screen'
+                          : 'estimated bank fee (not shown on screen)'}
                       </p>
                     </td>
                     <td className="px-3 py-3 text-right text-[12.5px] tabular-nums text-white">
@@ -202,23 +206,23 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
                     </td>
                     <td
                       className={`px-3 py-3 text-right text-[12.5px] tabular-nums ${
-                        row.calc.hiddenExtraCostOverCash <= 1 ? 'text-blue-300' : 'text-amber-300'
+                        row.calc.hiddenExtraCostOverCash <= 1 ? 'text-amber-300' : 'text-amber-300'
                       }`}
                     >
                       {formatINR(Math.max(0, row.calc.hiddenExtraCostOverCash))}
                     </td>
                     <td
                       className={`px-3 py-3 text-right text-[12.5px] font-semibold tabular-nums ${
-                        isBest ? 'text-blue-300' : 'text-white'
+                        isBest ? 'text-amber-300' : 'text-white'
                       }`}
                     >
-                      {formatPercent(row.calc.trueEffectiveAprPercent)}
+                      {formatPercent(row.calc.trueNominalApr)}
                     </td>
                     <td className="px-3 py-3 text-right">
                       <button
                         type="button"
                         onClick={() => onSelect(row.index)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-blue-950/70 px-2.5 py-1 text-[10.5px] font-semibold text-slate-400 transition hover:border-blue-700 hover:text-white"
+                        className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-[10.5px] font-semibold text-slate-400 transition hover:border-amber-400/40 hover:text-white"
                       >
                         Breakdown <ArrowUpRight size={11} />
                       </button>
@@ -229,7 +233,7 @@ export function PlanComparison({ rows, listedPrice, overrideNote, onSelect }: Pl
             </tbody>
           </table>
         </div>
-        <p className="flex items-start gap-2 border-t border-blue-950/60 px-4 py-3 text-[10.5px] leading-relaxed text-slate-500">
+        <p className="flex items-start gap-2 border-t border-white/10 px-4 py-3 text-[10.5px] leading-relaxed text-slate-500">
           <TriangleAlert size={12} className="mt-0.5 shrink-0 text-amber-500" />
           Total paid = every instalment + the bank processing fee + 18% GST on that fee + 18% GST on
           each month's interest. A lower monthly EMI usually means a longer tenure and a higher total,

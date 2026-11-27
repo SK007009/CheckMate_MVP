@@ -22,31 +22,34 @@ export function RightsPanel({ verdict, extracted, onOpenDossier, hasAudit }: Rig
           : 'good';
 
   const scoreColor =
-    verdict.legalityScore >= 80 ? '#3b82f6' : verdict.legalityScore >= 55 ? '#ffb020' : '#ff5c68';
+    verdict.trustScore >= 90 ? '#facc15' : verdict.trustScore >= 65 ? '#ffb020' : '#ff5c68';
 
   return (
     <div className="flex flex-col gap-4">
       <Panel
-        title="Promotional Legality Score"
+        title="Trust Score"
         step="05"
         icon={<Gavel size={15} />}
-        subtitle="Judged against the CCPA Dark Patterns Guidelines 2023, the Consumer Protection Act 2019 and the RBI Key Facts Statement mandate."
+        subtitle="Scored against the CCPA Dark Patterns Guidelines 2023, the Consumer Protection Act 2019 and the RBI Master Direction on Credit Card and Debit Card (upfront disclosure of charges and interest). 90+ means the rate, the fee and the 18% GST treatment all appear on the page; a high but fully disclosed rate is not a dark pattern."
       >
         <div className="flex items-center gap-4">
           <div
             className="relative flex h-24 w-24 shrink-0 items-center justify-center rounded-full"
             style={{
-              background: `conic-gradient(${scoreColor} ${verdict.legalityScore * 3.6}deg, rgba(255,255,255,0.06) 0deg)`,
+              background: `conic-gradient(${scoreColor} ${verdict.trustScore * 3.6}deg, rgba(255,255,255,0.06) 0deg)`,
             }}
           >
-            <div className="flex h-[76px] w-[76px] flex-col items-center justify-center rounded-full bg-[#0d1117]">
-              <span className="num text-xl font-bold text-term-text">{verdict.legalityScore}</span>
+            <div className="flex h-[76px] w-[76px] flex-col items-center justify-center rounded-full bg-[#0b0c10]">
+              <span className="num text-xl font-bold text-term-text">{verdict.trustScore}</span>
               <span className="text-[9px] tracking-widest text-term-muted uppercase">/ 100</span>
             </div>
           </div>
           <div className="min-w-0">
             <Badge tone={riskTone as 'danger' | 'warn' | 'good'}>{verdict.verdictLabel}</Badge>
-            <p className="mt-2 text-[11.5px] leading-relaxed text-term-text">{verdict.headline}</p>
+            <p className="mt-2 text-[11.5px] leading-relaxed text-term-text">
+              {verdict.headline}{' '}
+              <span className="text-term-muted">{verdict.disclosureNote}</span>
+            </p>
             <div className="mt-2 flex flex-wrap gap-1.5">
               {verdict.criticalCount > 0 ? (
                 <Badge tone="danger">{verdict.criticalCount} critical</Badge>
@@ -68,34 +71,43 @@ export function RightsPanel({ verdict, extracted, onOpenDossier, hasAudit }: Rig
           </div>
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 px-3 py-2.5">
             <div className="text-[10px] font-semibold tracking-widest text-rose-200/80 uppercase">
-              True effective APR
+              True nominal cost (p.a.)
             </div>
             <div className="num mt-1 text-base font-bold text-rose-300">
-              {formatPercent(verdict.trueEffectiveAprPercent)}
+              {formatPercent(verdict.trueNominalApr)}
             </div>
           </div>
         </div>
 
-        <Button className="mt-4 w-full" onClick={onOpenDossier} disabled={!hasAudit}>
-          <FileText size={14} /> Generate NCH 1915 Dispute Dossier
-        </Button>
-        <p className="mt-2 text-[10px] leading-relaxed text-term-muted">
-          Auto-populated complaint letter with the month-by-month mathematical proof, the statute behind each
-          violation, and the relief sought. Copy it or download as .txt.
-        </p>
+        {verdict.clearlyDisclosed ? (
+          <div className="mt-4 flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/5 px-3 py-3 text-[11px] leading-relaxed text-amber-200">
+            <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
+            <span>No deceptive pattern detected — terms appear clearly disclosed.</span>
+          </div>
+        ) : (
+          <>
+            <Button className="mt-4 w-full" onClick={onOpenDossier} disabled={!hasAudit}>
+              <FileText size={14} /> Generate NCH 1915 Draft Complaint
+            </Button>
+            <p className="mt-2 text-[10px] leading-relaxed text-term-muted">
+              Draft complaint with the month-by-month mathematical proof, the clause behind each possible
+              issue, and the relief sought. {verdict.disclaimer}
+            </p>
+          </>
+        )}
       </Panel>
 
       <Panel
-        title="Statutory Violations Detected"
+        title="Possible Disclosure Issues"
         icon={<ShieldAlert size={15} />}
         subtitle={
           verdict.violations.length > 0
-            ? `${verdict.violations.length} finding(s) with the exact clause and the rupee proof behind each.`
-            : 'No forbidden promotion pattern was triggered by this screenshot.'
+            ? `${verdict.violations.length} finding(s) with the clause each may fall under and the rupee proof behind each.`
+            : 'No deceptive pattern detected — terms appear clearly disclosed.'
         }
       >
         {verdict.violations.length === 0 ? (
-          <div className="flex items-start gap-2 rounded-xl border border-blue-400/25 bg-blue-400/5 px-3 py-3 text-[11px] leading-relaxed text-blue-200">
+          <div className="flex items-start gap-2 rounded-xl border border-amber-400/25 bg-amber-400/5 px-3 py-3 text-[11px] leading-relaxed text-amber-200">
             <CheckCircle2 size={14} className="mt-0.5 shrink-0" />
             Every rule in the database passed for this screenshot: the all-inclusive cost, the GST treatment and any
             add-ons appear to be disclosed. Load a demo preset to see the judge in action.
@@ -109,7 +121,7 @@ export function RightsPanel({ verdict, extracted, onOpenDossier, hasAudit }: Rig
                   ? { border: 'border-rose-500/40', bg: 'bg-rose-500/5', text: 'text-rose-200', badge: 'danger' as const }
                   : rule.severity === 'HIGH'
                     ? { border: 'border-rose-400/30', bg: 'bg-rose-400/5', text: 'text-rose-100', badge: 'danger' as const }
-                    : { border: 'border-amber-400/35', bg: 'bg-amber-400/5', text: 'text-amber-100', badge: 'warn' as const };
+                    : { border: 'border-amber-400/35', bg: 'bg-amber-400/5', text: 'text-amber-200', badge: 'warn' as const };
               return (
                 <li key={rule.ruleId} className={`rounded-xl border ${tone.border} ${tone.bg} p-3`}>
                   <div className="flex items-start justify-between gap-2">
@@ -155,7 +167,7 @@ export function RightsPanel({ verdict, extracted, onOpenDossier, hasAudit }: Rig
                     </div>
                   ) : null}
 
-                  <p className="mt-2 border-t border-white/5 pt-2 text-[10.5px] leading-relaxed text-blue-200/90">
+                  <p className="mt-2 border-t border-white/5 pt-2 text-[10.5px] leading-relaxed text-amber-200/90">
                     <span className="font-semibold">Remedy:</span> {rule.consumerRemedy}
                   </p>
                 </li>

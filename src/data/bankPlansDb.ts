@@ -280,10 +280,13 @@ export const SEED_BANK_PROFILES: BankEmiProfile[] = [
     displayName: 'ICICI Bank Credit Card EMI',
     aliases: ['icici', 'icici bank', 'icici credit card', 'amazon pay icici', 'coral', 'rubyx'],
     lenderType: 'CREDIT_CARD',
+    // Instant EMI: 2.99% of the purchase, capped at ₹299. A ₹10,000+ basket
+    // lands on ₹299 + ₹54 GST; a ₹5,000 basket on ₹149.50 + GST.
     processingFee: {
-      type: 'FLAT',
-      flatAmountINR: 299,
-      percentageRate: 0,
+      type: 'PERCENTAGE',
+      flatAmountINR: 0,
+      percentageRate: 2.99,
+      maxFeeINR: 299,
       gstApplicableOnFee: true,
     },
     nominalInterestRatesPa: { 3: 15.99, 6: 15.99, 9: 15.99, 12: 15.99, 18: 15.99, 24: 15.99 },
@@ -291,6 +294,7 @@ export const SEED_BANK_PROFILES: BankEmiProfile[] = [
     foreclosurePenaltyPercent: 3.0,
     rewardPointsBlockedOnEmi: true,
     hiddenClauses: [
+      'Instant EMI processing fee is 2.99% of the purchase, capped at ₹299 + 18% GST (₹299 + ₹54 from ₹10,000 up)',
       'Amazon Pay ICICI 5%/3% cashback is forfeited on EMI transactions',
       'First EMI interest is calculated from transaction booking date to statement generation date',
       '18% GST is charged monthly on the interest component of each instalment',
@@ -565,6 +569,66 @@ export function getBankProfileById(id: string | undefined): BankEmiProfile | und
  * Longest matching alias wins, so "amazon pay icici" beats a bare "icici".
  * Falls back to {@link GENERIC_FALLBACK_PROFILE} when nothing matches.
  */
+/**
+ * Words that appear in almost every lender label and in no lender's identity.
+ * "Flipkart Axis Bank Credit Card" must be decided by "flipkart" / "axis",
+ * never by "bank" or "card".
+ */
+const GENERIC_LENDER_TOKENS = new Set([
+  'bank',
+  'banks',
+  'banking',
+  'card',
+  'cards',
+  'credit',
+  'debit',
+  'emi',
+  'insta',
+  'instaemi',
+  'limited',
+  'ltd',
+  'pvt',
+  'india',
+  'indian',
+  'the',
+  'of',
+  'and',
+  'pay',
+  'payment',
+  'payments',
+  'no',
+  'cost',
+  'finance',
+  'financial',
+  'services',
+  'service',
+  'scheme',
+  'consumer',
+  'loan',
+  'plans',
+  'plan',
+  'options',
+  'offer',
+]);
+
+function tokenize(text: string): string[] {
+  const normalized = normalizeToken(text);
+  return normalized ? normalized.split(' ').filter(Boolean) : [];
+}
+
+function distinctiveTokens(text: string): string[] {
+  return tokenize(text).filter((token) => token.length > 1 && !GENERIC_LENDER_TOKENS.has(token));
+}
+
+/**
+ * Matches free OCR text (bank names printed on a screenshot) to a profile.
+ * Three passes, in order of certainty:
+ *   1. case-insensitive substring — longest alias wins, so "amazon pay icici"
+ *      beats a bare "icici";
+ *   2. distinctive-token overlap — catches "Amazon Pay ICICI Credit Card" or
+ *      "Flipkart Axis Bank Credit Card Ltd", where no alias is a substring;
+ *   3. {@link GENERIC_FALLBACK_PROFILE}.
+ */
 export function getBankProfileByKeyword(text: string): BankEmiProfile {
   const haystack = normalizeToken(text ?? '');
   if (!haystack) return GENERIC_FALLBACK_PROFILE;
@@ -583,7 +647,43 @@ export function getBankProfileByKeyword(text: string): BankEmiProfile {
       }
     }
   }
-  return best ? best.profile : GENERIC_FALLBACK_PROFILE;
+  if (best) return best.profile;
+
+  const haystackTokens = new Set(distinctiveTokens(haystack));
+  if (haystackTokens.size === 0) return GENERIC_FALLBACK_PROFILE;
+
+  let fuzzy: { profile: BankEmiProfile; score: number } | null = null;
+  for (const profile of getAllBankProfiles()) {
+    const aliasTokens = new Set(profile.aliases.flatMap((alias) => distinctiveTokens(alias)));
+    let overlap = 0;
+    for (const token of aliasTokens) {
+      if (haystackTokens.has(token)) overlap += 1;
+    }
+    if (overlap === 0) continue;
+    // More shared distinctive words wins; a tighter alias set breaks ties.
+    const score = overlap * 100 - aliasTokens.size;
+    if (!fuzzy || score > fuzzy.score) {
+      fuzzy = { profile, score };
+    }
+  }
+  return fuzzy ? fuzzy.profile : GENERIC_FALLBACK_PROFILE;
+}
+
+/**
+ * Resolves a lender from several OCR fields in priority order — the printed
+ * lender name first, then the model's raw notes, which often name the bank in
+ * the fine print when the header does not. The first identifiable match wins;
+ * the joined text is tried last, so a split "Amazon Pay" + "ICICI" still lands.
+ */
+export function matchLenderProfile(
+  ...nameCandidates: Array<string | null | undefined>
+): BankEmiProfile {
+  const texts = nameCandidates.map((candidate) => candidate?.trim() ?? '').filter(Boolean);
+  for (const text of texts) {
+    const profile = getBankProfileByKeyword(text);
+    if (profile.id !== GENERIC_FALLBACK_PROFILE.id) return profile;
+  }
+  return texts.length > 0 ? getBankProfileByKeyword(texts.join(' ')) : GENERIC_FALLBACK_PROFILE;
 }
 
 /**
@@ -731,7 +831,9 @@ export function describeProcessingFee(profile: BankEmiProfile): string {
   const gst = fee.gstApplicableOnFee ? ' + 18% GST' : '';
   switch (fee.type) {
     case 'PERCENTAGE':
-      return `${fee.percentageRate}% of amount${gst}`;
+      return `${fee.percentageRate}% of amount${
+        fee.maxFeeINR ? ` (capped at ₹${fee.maxFeeINR})` : ''
+      }${gst}`;
     case 'HIGHER_OF_BOTH':
       return `Higher of ₹${fee.flatAmountINR} or ${fee.percentageRate}%${gst}`;
     case 'FLAT':

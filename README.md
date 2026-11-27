@@ -28,7 +28,7 @@ Indian online shoppers routinely fall for "0% / No-Cost EMI" promotions and dece
 
 ## 🛠️ Tech Stack
 * *Frontend:* React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons
-* *Visual Processing (100% Open-Source):* Tesseract.js (WebAssembly client-side OCR) + Optional Meta Llama-4-Scout-17B-Vision cloud boost
+* *Visual Processing:* Serverless Vision LLM at `/api/scan` — Qwen 3.8 27B via Groq (reasoning disabled) with an automatic Gemini 3.5 Flash-Lite fallback. Screenshots are compressed to a 1280px JPEG in the browser; keys stay server-side (`GROQ_API_KEY`, `GEMINI_API_KEY`)
 * *Financial Math Engine:* Pure TypeScript Newton-Raphson IRR Solver & Reducing-Balance Amortization Calculator
 * *Deployment:* Freebuff
 
@@ -43,5 +43,11 @@ cd CheckMate-MVP
 # 2. Install dependencies
 npm install
 
-# 3. Start the development server
+# 3. Start the Express API (serves /api/scan on port 3000)
+npm start
+
+# 4. In a second terminal, start Vite (it proxies /api to Express)
 npm run dev
+
+# Production: one process serves the built app and the API
+npm run build && npm start   # PORT defaults to 3000, binds 0.0.0.0

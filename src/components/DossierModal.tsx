@@ -49,7 +49,7 @@ export function DossierModal({
       onClose={onClose}
       size="lg"
       title="NCH 1915 Dispute Dossier"
-      subtitle="Auto-generated formal complaint under the Consumer Protection Act 2019 and the CCPA Dark Patterns Guidelines 2023, with the deterministic math proof attached."
+      subtitle="Draft complaint assembled from the automated audit, with the arithmetic attached — for your review before filing. Not legal advice, and not a formal determination that any violation occurred."
       footer={
         <>
           <Button variant="outline" onClick={onClose}>
@@ -73,7 +73,7 @@ export function DossierModal({
             value={complainantName}
             onChange={(event) => onComplainantChange(event.target.value)}
             placeholder="Full name, address, phone, email"
-            className="mt-1 w-full rounded-lg border border-term-line bg-black/35 px-2.5 py-2 text-xs text-term-text outline-none focus:border-blue-400/50"
+            className="mt-1 w-full rounded-lg border border-term-line bg-black/35 px-2.5 py-2 text-xs text-term-text outline-none focus:border-amber-400/50"
           />
         </label>
         <label className="block">
@@ -84,7 +84,7 @@ export function DossierModal({
             value={platformName}
             onChange={(event) => onPlatformChange(event.target.value)}
             placeholder="Amazon India"
-            className="mt-1 w-full rounded-lg border border-term-line bg-black/35 px-2.5 py-2 text-xs text-term-text outline-none focus:border-blue-400/50"
+            className="mt-1 w-full rounded-lg border border-term-line bg-black/35 px-2.5 py-2 text-xs text-term-text outline-none focus:border-amber-400/50"
           />
         </label>
       </div>

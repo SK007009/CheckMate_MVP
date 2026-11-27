@@ -4,4 +4,15 @@ dist-ssr
 *.local
 .DS_Store
 .vite
+*.tsbuildinfo
+
+# Host/assistant artifacts — never part of the app
+.cloud-attachments/
 /freebuff-sites-build/
+
+# Local env files (real keys live in the host environment)
+.env
+.env.*
+
+# Root-level debug captures (public/samples/*.jpg stays tracked)
+/screenshot*.png

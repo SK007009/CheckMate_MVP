@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { AlertTriangle, BarChart3, Calculator, GitCompareArrows, Sigma } from 'lucide-react';
 import type { BankEmiProfile } from '../data/bankPlansDb';
 import type { EmiCalculationResult } from '../lib/emiMathEngine';
@@ -23,6 +23,9 @@ interface Segment {
   note: string;
 }
 
+/** Rows visible before the schedule is expanded (printing always shows all). */
+const VISIBLE_MONTHS = 12;
+
 export function TruthPanel({
   calc,
   extracted,
@@ -36,13 +39,13 @@ export function TruthPanel({
     {
       label: 'Loan principal',
       value: calc.loanPrincipal,
-      color: '#3b82f6',
+      color: '#facc15',
       note: 'Actually financed by the lender',
     },
     {
       label: 'Merchant discount covering interest',
       value: calc.upfrontMerchantDiscount,
-      color: '#38bdf8',
+      color: '#f59e0b',
       note: 'The "discount" that funds the 0% headline',
     },
     {
@@ -60,12 +63,28 @@ export function TruthPanel({
     {
       label: 'Sneaked add-ons',
       value: calc.sneakedAddOnsTotal,
-      color: '#a78bfa',
+      color: '#fda4af',
       note: 'Pre-ticked insurance / warranty',
     },
   ].filter((segment) => segment.value > 0.5);
 
   const barTotal = segments.reduce((sum, segment) => sum + segment.value, 0) || 1;
+
+  // Largest-remainder rounding: floor every share, then hand the leftover points
+  // to the segments with the biggest fractional parts. The printed percentages
+  // therefore always add up to exactly 100 — never 99 or 101.
+  const exactPercents = segments.map((segment) => (segment.value / barTotal) * 100);
+  const roundedPercents = exactPercents.map((value) => Math.floor(value));
+  let unassigned = 100 - roundedPercents.reduce((sum, value) => sum + value, 0);
+  const byRemainder = exactPercents
+    .map((value, index) => ({ index, fraction: value - Math.floor(value) }))
+    .sort((a, b) => b.fraction - a.fraction);
+  for (let slot = 0; unassigned > 0 && byRemainder.length > 0; slot += 1) {
+    roundedPercents[byRemainder[slot % byRemainder.length].index] += 1;
+    unassigned -= 1;
+  }
+
+  const [showAllMonths, setShowAllMonths] = useState(false);
 
   return (
     <div className="flex flex-col gap-4">
@@ -108,26 +127,56 @@ export function TruthPanel({
             )}
           </div>
 
-          <div className="rounded-xl border border-rose-500/35 bg-rose-500/5 p-4">
-            <div className="text-[10px] font-semibold tracking-widest text-rose-200/80 uppercase">
+          <div className="rounded-xl border border-amber-400/25 bg-[#101217] p-4">
+            <div className="text-[10px] font-semibold tracking-widest text-amber-300/90 uppercase">
               What the consumer actually pays
             </div>
-            <div className="num mt-2 text-3xl font-bold text-rose-300">
-              {formatPercent(calc.trueEffectiveAprPercent)}
+            <div className="mt-2 grid grid-cols-2 gap-3">
+              <div className="rounded-lg border border-white/10 bg-black/30 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/70">
+                  True Nominal Cost (p.a.)
+                </div>
+                <div className="num mt-1 text-2xl font-bold text-white">
+                  {formatPercent(calc.trueNominalApr)}
+                </div>
+                <div className="mt-1 text-[10.5px] leading-snug text-slate-400">
+                  vs {calc.bannerRatePa === 0 ? '0%' : formatPercent(calc.bannerRatePa)} banner ·{' '}
+                  {calc.aprGapPercent >= 0 ? '+' : '−'}
+                  {Math.abs(calc.aprGapPercent).toFixed(2)} pp
+                </div>
+                <div className="mt-1 border-t border-white/10 pt-1 text-[10px] leading-snug text-slate-500">
+                  Underlying bank credit cost including GST, offset by merchant discount ·{' '}
+                  <span className="num font-semibold text-slate-400">
+                    {formatPercent(calc.bankGrossNominalApr)} p.a.
+                  </span>
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-black/30 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-amber-300/70">
+                  Effective Annual Cost (EAR)
+                </div>
+                <div className="num mt-1 text-2xl font-bold text-amber-300">
+                  {formatPercent(calc.trueEffectiveApr)}
+                </div>
+                <div className="mt-1 text-[10.5px] leading-snug text-slate-400">
+                  Compounded monthly
+                </div>
+              </div>
             </div>
-            <div className="mt-1 text-[11px] text-rose-200/80">
-              True effective APR p.a. (all fees + GST, annualised)
-            </div>
+            <p className="mt-2.5 text-[10px] leading-relaxed text-slate-500">
+              Nominal rate matches how banks quote annual interest (monthly rate × 12); Effective
+              Annual Rate (EAR) includes monthly compounding.
+            </p>
             <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-[11px]">
-              <span className="text-rose-200/80">
+              <span className="text-slate-400">
                 First outflow{' '}
-                <span className="num font-semibold text-rose-200">
+                <span className="num font-semibold text-white">
                   {formatINR(calc.firstMonthOutflow)}
                 </span>
               </span>
-              <span className="text-rose-200/80">
+              <span className="text-slate-400">
                 Monthly IRR{' '}
-                <span className="num font-semibold text-rose-200">
+                <span className="num font-semibold text-white">
                   {formatPercent(calc.monthlyIrr * 100, 3)}
                 </span>
               </span>
@@ -159,7 +208,9 @@ export function TruthPanel({
             label="Upfront outflow"
             value={formatINR(calc.totalUpfrontFee)}
             tone="warn"
-            hint={`Fee ${formatINR(calc.processingFeeBase)} + GST ${formatINR(calc.gstOnProcessingFee)}`}
+            hint={`Fee ${formatINR(calc.processingFeeBase)} + GST ${formatINR(calc.gstOnProcessingFee)}${
+              activePlan?.feeSource === 'estimated' ? ' · estimated bank fee (not shown on screen)' : ''
+            }`}
           />
         </div>
 
@@ -197,12 +248,12 @@ export function TruthPanel({
         subtitle={`Every rupee of the ${formatINR(barTotal)} that leaves your account for a ${formatINR(calc.listedProductPrice)} purchase.`}
       >
         <div className="flex h-7 w-full overflow-hidden rounded-lg border border-term-line">
-          {segments.map((segment) => (
+          {segments.map((segment, index) => (
             <div
               key={segment.label}
-              title={`${segment.label}: ${formatINR(segment.value)}`}
+              title={`${segment.label}: ${formatINR(segment.value)} (${roundedPercents[index]}%)`}
               style={{
-                width: `${(segment.value / barTotal) * 100}%`,
+                width: `${roundedPercents[index]}%`,
                 backgroundColor: segment.color,
               }}
               className="h-full min-w-[3px]"
@@ -210,7 +261,7 @@ export function TruthPanel({
           ))}
         </div>
         <ul className="mt-3 grid gap-2 sm:grid-cols-2">
-          {segments.map((segment) => (
+          {segments.map((segment, index) => (
             <li key={segment.label} className="flex items-start gap-2 text-[11px]">
               <span
                 className="mt-1 h-2.5 w-2.5 shrink-0 rounded-sm"
@@ -219,6 +270,9 @@ export function TruthPanel({
               <span>
                 <span className="num font-semibold text-term-text">{formatINR(segment.value)}</span>{' '}
                 <span className="text-term-muted">{segment.label}</span>
+                <span className="num ml-1 text-[10px] font-semibold text-slate-400">
+                  {roundedPercents[index]}%
+                </span>
                 <span className="block text-[10px] text-term-muted/80">{segment.note}</span>
               </span>
             </li>
@@ -264,12 +318,17 @@ export function TruthPanel({
               </tr>
             </thead>
             <tbody className="num">
-              {calc.schedule.map((row) => (
-                <tr key={row.month} className="border-t border-term-line/70">
+              {calc.schedule.map((row, index) => (
+                <tr
+                  key={row.month}
+                  className={`border-t border-term-line/70 ${
+                    index >= VISIBLE_MONTHS && !showAllMonths ? 'hidden print:table-row' : ''
+                  }`}
+                >
                   <Td className="text-term-muted">{String(row.month).padStart(2, '0')}</Td>
                   <Td align="right">{formatINR(row.openingBalance)}</Td>
                   <Td align="right">{formatINR(row.emiBase)}</Td>
-                  <Td align="right" className="text-blue-300">
+                  <Td align="right" className="text-amber-300">
                     {formatINR(row.principalComponent)}
                   </Td>
                   <Td align="right">{formatINR(row.interestComponent)}</Td>
@@ -288,7 +347,7 @@ export function TruthPanel({
                 <Td>Σ</Td>
                 <Td align="right">—</Td>
                 <Td align="right">{formatINR(calc.totalEmiBasePaid)}</Td>
-                <Td align="right" className="text-blue-300">{formatINR(calc.loanPrincipal)}</Td>
+                <Td align="right" className="text-amber-300">{formatINR(calc.loanPrincipal)}</Td>
                 <Td align="right">{formatINR(calc.totalBankInterest)}</Td>
                 <Td align="right" className="text-rose-300">{formatINR(calc.totalGstOnInterest)}</Td>
                 <Td align="right" className="text-amber-300">
@@ -299,6 +358,15 @@ export function TruthPanel({
             </tbody>
           </table>
         </div>
+        {calc.schedule.length > VISIBLE_MONTHS ? (
+          <button
+            type="button"
+            onClick={() => setShowAllMonths((value) => !value)}
+            className="mt-3 inline-flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1.5 text-[11px] font-semibold text-slate-300 transition hover:border-amber-400/40 hover:text-white print:hidden"
+          >
+            {showAllMonths ? `Show first ${VISIBLE_MONTHS} months` : `Show all ${calc.schedule.length} months`}
+          </button>
+        ) : null}
         <p className="mt-3 text-[10.5px] leading-relaxed text-term-muted">
           The “Bank interest” column is the amount the merchant's upfront discount of{' '}
           <span className="num text-term-text">{formatINR(calc.upfrontMerchantDiscount)}</span> is meant to absorb — it
@@ -363,14 +431,14 @@ function ComparisonTable({
             <Th align="right">GST on interest</Th>
             <Th align="right">Total outflow</Th>
             <Th align="right">Extra over cash</Th>
-            <Th align="right">True APR</Th>
+            <Th align="right">Nominal APR</Th>
           </tr>
         </thead>
         <tbody className="num">
           {rows.map((row) => (
             <tr
               key={row.key}
-              className={`border-t border-term-line/70 ${row.highlight ? 'bg-blue-400/5' : ''}`}
+              className={`border-t border-term-line/70 ${row.highlight ? 'bg-amber-400/5' : ''}`}
             >
               <Td>
                 <span className="block font-semibold text-term-text">{row.label}</span>
@@ -388,7 +456,7 @@ function ComparisonTable({
                 {formatINR(row.result.hiddenExtraCostOverCash)}
               </Td>
               <Td align="right" className="font-semibold text-rose-300">
-                {formatPercent(row.result.trueEffectiveAprPercent)}
+                {formatPercent(row.result.trueNominalApr)}
               </Td>
             </tr>
           ))}

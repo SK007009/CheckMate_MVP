@@ -121,8 +121,8 @@ export function CustomEmiPanel() {
                 onClick={() => setKind(option)}
                 className={`flex items-center justify-center gap-1.5 rounded-lg border px-2.5 py-2 text-xs font-semibold transition ${
                   active
-                    ? 'border-blue-500 bg-blue-600/15 text-blue-200'
-                    : 'border-blue-950/70 bg-[#070d18] text-slate-400 hover:text-white'
+                    ? 'border-amber-500 bg-amber-400/15 text-amber-200'
+                    : 'border-white/10 bg-[#0b0d12] text-slate-400 hover:text-white'
                 }`}
               >
                 <Icon size={13} /> {CARD_TERMS[option].short}
@@ -134,7 +134,7 @@ export function CustomEmiPanel() {
 
       <label className="block">
         <span className="text-[11px] font-semibold text-slate-300">Principal amount</span>
-        <div className="mt-1 flex items-center gap-2 rounded-lg border border-blue-900/70 bg-[#070d18] px-3 py-2 focus-within:border-blue-600">
+        <div className="mt-1 flex items-center gap-2 rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 focus-within:border-amber-400">
           <span className="text-xs text-slate-400">₹</span>
           <input
             type="number"
@@ -149,7 +149,7 @@ export function CustomEmiPanel() {
       <div className="grid grid-cols-2 gap-3">
         <label className="block">
           <span className="text-[11px] font-semibold text-slate-300">Interest rate (p.a.)</span>
-          <div className="mt-1 flex items-center gap-1.5 rounded-lg border border-blue-900/70 bg-[#070d18] px-3 py-2 focus-within:border-blue-600">
+          <div className="mt-1 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 focus-within:border-amber-400">
             <input
               type="number"
               min={0}
@@ -165,7 +165,7 @@ export function CustomEmiPanel() {
 
         <label className="block">
           <span className="text-[11px] font-semibold text-slate-300">Tenure</span>
-          <div className="mt-1 flex items-center gap-1.5 rounded-lg border border-blue-900/70 bg-[#070d18] px-3 py-2 focus-within:border-blue-600">
+          <div className="mt-1 flex items-center gap-1.5 rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 focus-within:border-amber-400">
             <input
               type="number"
               min={1}
@@ -187,8 +187,8 @@ export function CustomEmiPanel() {
             onClick={() => setTenure(String(months))}
             className={`rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold transition ${
               Number.parseInt(tenure, 10) === months
-                ? 'border-blue-500 bg-blue-600/15 text-blue-200'
-                : 'border-blue-950/70 text-slate-400 hover:text-white'
+                ? 'border-amber-500 bg-amber-400/15 text-amber-200'
+                : 'border-white/10 text-slate-400 hover:text-white'
             }`}
           >
             {months}m
@@ -197,12 +197,12 @@ export function CustomEmiPanel() {
       </div>
 
       {!result ? (
-        <p className="rounded-lg border border-amber-900/60 bg-amber-950/30 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
+        <p className="rounded-lg border border-white/10 bg-amber-400/5 px-3 py-2 text-[11px] leading-relaxed text-amber-200">
           Enter a principal above zero, a rate between 0% and 60%, and a tenure of 1–60 months.
         </p>
       ) : (
         <div className="space-y-3">
-          <div className="rounded-xl border border-blue-900/60 bg-[#050a13] p-3.5">
+          <div className="rounded-xl border border-white/10 bg-[#07080b] p-3.5">
             <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
               What you repay in total
             </p>
@@ -211,14 +211,15 @@ export function CustomEmiPanel() {
             </p>
             <p className="mt-0.5 text-[11px] text-slate-400">
               {formatINR(result.hiddenExtraCostOverCash)} above the {formatINR(result.listedProductPrice)}{' '}
-              cash price · true effective{' '}
-              <span className="font-semibold text-blue-300">
-                {formatPercent(result.trueEffectiveAprPercent)} APR
-              </span>
+              cash price · nominal{' '}
+              <span className="font-semibold text-amber-300">
+                {formatPercent(result.trueNominalApr)} APR
+              </span>{' '}
+              · effective {formatPercent(result.trueEffectiveApr)} EAR
             </p>
           </div>
 
-          <dl className="divide-y divide-blue-950/60 overflow-hidden rounded-xl border border-blue-950/70">
+          <dl className="divide-y divide-white/10 overflow-hidden rounded-xl border border-white/10">
             <Row label="Monthly EMI" value={formatINRPrecise(result.emiBase)} />
             <Row
               label="First month's actual debit"
@@ -259,7 +260,7 @@ function Row(props: {
 }) {
   const { label, value, hint, emphasis } = props;
   return (
-    <div className="flex items-start justify-between gap-3 bg-[#070d18] px-3 py-2">
+    <div className="flex items-start justify-between gap-3 bg-[#0b0d12] px-3 py-2">
       <span className="min-w-0">
         <span
           className={`block text-[11px] ${emphasis ? 'font-semibold text-white' : 'text-slate-300'}`}
@@ -270,7 +271,7 @@ function Row(props: {
       </span>
       <span
         className={`shrink-0 text-[11.5px] tabular-nums ${
-          emphasis ? 'font-bold text-blue-300' : 'font-semibold text-white'
+          emphasis ? 'font-bold text-amber-300' : 'font-semibold text-white'
         }`}
       >
         {value}
@@ -282,7 +283,7 @@ function Row(props: {
 function MiniStat(props: { label: string; value: string }) {
   const { label, value } = props;
   return (
-    <div className="rounded-lg border border-blue-950/70 bg-[#050a13] px-2.5 py-2">
+    <div className="rounded-lg border border-white/10 bg-[#07080b] px-2.5 py-2">
       <p className="text-[9.5px] font-semibold uppercase tracking-wider text-slate-500">{label}</p>
       <p className="mt-0.5 text-[11.5px] font-semibold tabular-nums text-white">{value}</p>
     </div>

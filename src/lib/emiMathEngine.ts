@@ -26,6 +26,17 @@ export interface EmiCalculationInput {
   isAdvertisedNoCostEmi: boolean;
   /** Upfront merchant interest discount shown on the screenshot, if any. */
   extractedUpfrontDiscount?: number;
+  /**
+   * Merchant-funded EMI interest offset (the column that makes a plan "No-Cost").
+   * It reduces what the BANK books; it is never a cost to the shopper.
+   */
+  merchantSubvention?: number;
+  /**
+   * A full-swipe / cash instant discount the shopper loses by choosing EMI.
+   * This — not the merchant subvention — is the only real cost of paying later
+   * at t = 0. Defaults to 0.
+   */
+  forfeitedCashDiscount?: number;
   /** Monthly instalment shown on the screenshot, if any. */
   extractedMonthlyEmi?: number;
   /** Unwanted insurance / packaging / coverage fees injected into the cart. */
@@ -35,6 +46,8 @@ export interface EmiCalculationInput {
   overrideProcessingFeeINR?: number;
   /** Manual override for the annual nominal reducing-balance rate. */
   overrideNominalRatePa?: number;
+  /** @deprecated Use forfeitedCashDiscount. Kept for existing call sites. */
+  forfeitedInstantDiscount?: number;
 }
 
 export interface AmortizationRow {
@@ -62,6 +75,20 @@ export interface EmiCalculationResult {
   loanPrincipal: number;
   /** Upfront merchant discount that pays for the "0% interest" claim. */
   upfrontMerchantDiscount: number;
+  /** Same rupees as upfrontMerchantDiscount, named for what it actually is. */
+  merchantSubvention: number;
+  /** Price the shopper compares against: listed price − forfeited cash discount. */
+  shopperCashBaseline: number;
+  /** Cash-only discount lost by choosing EMI (never the subvention). */
+  forfeitedCashDiscount: number;
+  /**
+   * The bank's own gross nominal APR: solved on (bankPrincipal − fees) against
+   * the same statement outflows, so it includes 18% GST on interest and the
+   * merchant discount offset. A secondary caption — never the shopper's cost.
+   */
+  bankGrossNominalApr: number;
+  /** The same bank-side rate, compounded monthly. */
+  bankGrossEffectiveApr: number;
   /** Advertised instalment (before GST on interest). */
   emiBase: number;
   /** Instalment + first month's GST on interest = what the statement shows. */
@@ -88,7 +115,21 @@ export interface EmiCalculationResult {
   /** Total GST extracted by the government out of this EMI (fee + interest GST). */
   totalGstBleed: number;
 
+  /** Monthly IRR solved across the shopper's actual cash flows. */
   monthlyIrr: number;
+  /** r_m × 12 in percent — apples-to-apples with the bank/merchant banner rate. */
+  trueNominalApr: number;
+  /** (1 + r_m)^12 − 1 in percent — the compounded annual cost. */
+  trueEffectiveApr: number;
+  /** The banner rate compounded monthly, kept for reference only. */
+  bannerEffectiveApr: number;
+  /** Banner nominal rate this plan quotes (0 for a No-Cost claim). */
+  bannerRatePa: number;
+  /** trueNominalApr − bannerRatePa in percentage points (nominal vs nominal). */
+  aprGapPercent: number;
+  /** @deprecated Use forfeitedCashDiscount. */
+  forfeitedInstantDiscount: number;
+  /** @deprecated Use trueEffectiveApr (EAR). Kept for existing call sites. */
   trueEffectiveAprPercent: number;
 
   isGenuinelyZeroCost: boolean;
@@ -303,13 +344,34 @@ export function calculateEmiTruth(input: EmiCalculationInput): EmiCalculationRes
   const monthlyRate = nominalRatePa / (12 * 100);
 
   /* 2. Principal, merchant discount and advertised instalment ------------- */
+  // Two different principals, and the whole audit depends on never mixing them:
+  //   • the BANK books (price − merchant subvention) and amortises that amount;
+  //   • the SHOPPER's alternative is (price − forfeited cash discount), because
+  //     that lost discount is the only money they actually give up by choosing
+  //     EMI. The subvention is the merchant's money, not the shopper's.
+  const merchantSubventionInput =
+    typeof input.merchantSubvention === 'number' && Number.isFinite(input.merchantSubvention)
+      ? Math.max(0, input.merchantSubvention)
+      : typeof input.extractedUpfrontDiscount === 'number' &&
+          Number.isFinite(input.extractedUpfrontDiscount)
+        ? Math.max(0, input.extractedUpfrontDiscount)
+        : 0;
+
+  // What the reducing-balance model itself implies the subvention must be.
+  const modelImpliedSubvention =
+    input.isAdvertisedNoCostEmi && monthlyRate > 0
+      ? listedProductPrice -
+        presentValueOfAnnuity(listedProductPrice / tenureMonths, monthlyRate, tenureMonths)
+      : 0;
+
   let loanPrincipal: number;
   let upfrontMerchantDiscount = 0;
   let emiBase: number;
 
   if (input.isAdvertisedNoCostEmi && monthlyRate > 0) {
     emiBase = listedProductPrice / tenureMonths;
-    loanPrincipal = presentValueOfAnnuity(emiBase, monthlyRate, tenureMonths);
+    const subvention = merchantSubventionInput > 0 ? merchantSubventionInput : modelImpliedSubvention;
+    loanPrincipal = Math.max(0, listedProductPrice - subvention);
     upfrontMerchantDiscount = listedProductPrice - loanPrincipal;
   } else if (input.isAdvertisedNoCostEmi && monthlyRate === 0) {
     loanPrincipal = listedProductPrice;
@@ -321,11 +383,11 @@ export function calculateEmiTruth(input: EmiCalculationInput): EmiCalculationRes
     emiBase = equatedMonthlyInstalment(loanPrincipal, monthlyRate, tenureMonths);
   }
 
-  if (typeof input.extractedUpfrontDiscount === 'number' && input.extractedUpfrontDiscount > 0) {
-    const drift = Math.abs(input.extractedUpfrontDiscount - upfrontMerchantDiscount);
-    if (drift > Math.max(50, upfrontMerchantDiscount * 0.05)) {
+  if (merchantSubventionInput > 0 && input.isAdvertisedNoCostEmi) {
+    const drift = Math.abs(merchantSubventionInput - modelImpliedSubvention);
+    if (drift > Math.max(50, modelImpliedSubvention * 0.05)) {
       warnings.push(
-        `Screenshot shows an upfront interest discount of ₹${round2(input.extractedUpfrontDiscount)} but the reducing-balance model computes ₹${round2(upfrontMerchantDiscount)} for this tenure — verify the tenure and rate.`,
+        `Screenshot shows a merchant subvention of ₹${round2(merchantSubventionInput)} but the reducing-balance model computes ₹${round2(modelImpliedSubvention)} for this tenure — verify the tenure and rate.`,
       );
     }
   }
@@ -373,21 +435,67 @@ export function calculateEmiTruth(input: EmiCalculationInput): EmiCalculationRes
   const sneakedAddOnsTotal = Math.max(0, input.sneakedAddOnsTotal);
   const totalUpfrontFee = processingFeeBase + gstOnProcessingFee + sneakedAddOnsTotal;
 
-  /* 5. True effective APR (Newton-Raphson IRR) --------------------------- */
+  /* 5. True cost of credit (Newton-Raphson IRR over real cash flows) ------ */
+  // The shopper's benchmark is paying cash TODAY at (price − forfeited cash
+  // discount). The merchant subvention is not part of that benchmark: it is the
+  // bank's offset, and it has already reduced loanPrincipal above.
+  //   t = 0     goods worth shopperCashBaseline, minus fees + GST + add-ons.
+  //   t = 1..n  instalment + 18% GST on that month's interest.
+  const forfeitedCashDiscount = Math.max(
+    0,
+    typeof input.forfeitedCashDiscount === 'number' && Number.isFinite(input.forfeitedCashDiscount)
+      ? input.forfeitedCashDiscount
+      : typeof input.forfeitedInstantDiscount === 'number' &&
+          Number.isFinite(input.forfeitedInstantDiscount)
+        ? input.forfeitedInstantDiscount
+        : 0,
+  );
+  const forfeitedInstantDiscount = forfeitedCashDiscount;
+  const shopperCashBaseline = Math.max(0, listedProductPrice - forfeitedCashDiscount);
   const cashflows = schedule.map((row) => row.actualMonthlyOutflow);
-  const netValueAtT0 = listedProductPrice - totalUpfrontFee;
-  const monthlyIrr = solveMonthlyIrr(netValueAtT0, cashflows, monthlyRate > 0 ? monthlyRate : 0.01);
-  const trueEffectiveAprPercent = annualiseMonthlyRate(monthlyIrr);
+  const netUpfrontAmount = shopperCashBaseline - totalUpfrontFee;
+  const monthlyIrr = solveMonthlyIrr(
+    netUpfrontAmount,
+    cashflows,
+    monthlyRate > 0 ? monthlyRate : 0.01,
+  );
+
+  // Two annualisations of the same monthly IRR — never mixed:
+  //   nominal   = r_m × 12          → comparable with a banner rate
+  //   effective = (1 + r_m)^12 − 1  → true compounded annual cost
+  const trueNominalApr = monthlyIrr * 12 * 100;
+  const trueEffectiveApr = annualiseMonthlyRate(monthlyIrr);
+
+  // The bank's own side of the same statement flows: it books loanPrincipal,
+  // pays the merchant, then collects the fee (less GST) and every instalment
+  // plus GST on interest. Reported as a secondary caption only.
+  const bankGrossIrr = solveMonthlyIrr(
+    Math.max(0, loanPrincipal - totalUpfrontFee),
+    cashflows,
+    monthlyRate > 0 ? monthlyRate : 0.01,
+  );
+  const bankGrossNominalApr = bankGrossIrr * 12 * 100;
+  const bankGrossEffectiveApr = annualiseMonthlyRate(bankGrossIrr);
+
+  // The advertised rate annualised the same compounding way, for reference.
+  const bannerRatePa = input.isAdvertisedNoCostEmi ? 0 : nominalRatePa;
+  const bannerEffectiveApr = (Math.pow(1 + bannerRatePa / 100 / 12, 12) - 1) * 100;
+
+  // Headline gap: nominal-to-nominal. An EAR-vs-banner gap would overstate the
+  // difference purely because of monthly compounding.
+  const aprGapPercent = trueNominalApr - bannerRatePa;
 
   const totalEmiBasePaid = emiBase * tenureMonths;
   const totalPaidViaEmi = totalUpfrontFee + totalEmiBasePaid + totalGstOnInterest;
-  const hiddenExtraCostOverCash = totalPaidViaEmi - listedProductPrice;
+  // Measured against paying cash, not against the sticker price: a forfeited
+  // instant discount is money the shopper really gives up.
+  const hiddenExtraCostOverCash = totalPaidViaEmi - shopperCashBaseline;
   const totalGstBleed = gstOnProcessingFee + totalGstOnInterest;
-  const isGenuinelyZeroCost = Math.abs(hiddenExtraCostOverCash) < 1 && trueEffectiveAprPercent < 0.05;
+  const isGenuinelyZeroCost = Math.abs(hiddenExtraCostOverCash) < 1 && trueEffectiveApr < 0.05;
 
-  if (input.isAdvertisedNoCostEmi && trueEffectiveAprPercent > 1) {
+  if (input.isAdvertisedNoCostEmi && trueNominalApr > 1) {
     warnings.push(
-      `Marketed as No-Cost EMI, but the all-inclusive effective APR is ${trueEffectiveAprPercent.toFixed(2)}% p.a.`,
+      `Marketed as No-Cost EMI, but the all-inclusive nominal cost is ${trueNominalApr.toFixed(2)}% p.a. (${trueEffectiveApr.toFixed(2)}% EAR).`,
     );
   }
   if (gstOnInterestPercent === 0 && profile.lenderType !== 'NBFC_CARD') {
@@ -402,6 +510,11 @@ export function calculateEmiTruth(input: EmiCalculationInput): EmiCalculationRes
     monthlyRate,
     loanPrincipal: round2(loanPrincipal),
     upfrontMerchantDiscount: round2(upfrontMerchantDiscount),
+    merchantSubvention: round2(upfrontMerchantDiscount),
+    shopperCashBaseline: round2(shopperCashBaseline),
+    forfeitedCashDiscount: round2(forfeitedCashDiscount),
+    bankGrossNominalApr: round2(bankGrossNominalApr),
+    bankGrossEffectiveApr: round2(bankGrossEffectiveApr),
     emiBase: round2(emiBase),
     firstMonthOutflow: round2(emiBase + (schedule[0]?.gstOnInterest ?? 0)),
     extractedMonthlyEmi: input.extractedMonthlyEmi,
@@ -421,7 +534,13 @@ export function calculateEmiTruth(input: EmiCalculationInput): EmiCalculationRes
     totalGstBleed: round2(totalGstBleed),
     schedule,
     monthlyIrr,
-    trueEffectiveAprPercent,
+    trueNominalApr: round2(trueNominalApr),
+    trueEffectiveApr: round2(trueEffectiveApr),
+    bannerEffectiveApr: round2(bannerEffectiveApr),
+    bannerRatePa: round2(bannerRatePa),
+    aprGapPercent: round2(aprGapPercent),
+    forfeitedInstantDiscount: round2(forfeitedInstantDiscount),
+    trueEffectiveAprPercent: round2(trueEffectiveApr),
     isGenuinelyZeroCost,
     warnings,
   };

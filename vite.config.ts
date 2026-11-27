@@ -8,5 +8,13 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     port: 5273,
+    // Express (npm start) owns /api/scan in production; during `npm run dev`
+    // Vite forwards the same paths to it, so one code path serves both.
+    proxy: {
+      '/api': {
+        target: 'http://localhost:3000',
+        changeOrigin: true,
+      },
+    },
   },
 });

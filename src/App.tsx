@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 import {
   AlertTriangle,
@@ -10,8 +10,9 @@ import {
   KeyRound,
   Loader2,
   Menu,
+  RefreshCw,
   ScanLine,
-  ShieldCheck,
+  Sparkles,
   Sliders,
   Table2,
   Upload,
@@ -22,7 +23,7 @@ import type { BankEmiProfile } from './data/bankPlansDb';
 import {
   computeProcessingFeeBase,
   getAllBankProfiles,
-  getBankProfileByKeyword,
+  matchLenderProfile,
   resolveNominalRatePa,
 } from './data/bankPlansDb';
 import {
@@ -37,19 +38,26 @@ import { LiveBlueHoverBackground } from './components/LiveBlueHoverBackground';
 import { PlanComparison } from './components/PlanComparison';
 import { evaluateCompliance, generateNchDossier } from './lib/complianceJudge';
 import { formatINR, formatPercent } from './lib/format';
-import type { ExtractedScreenshotData } from './services/visionScanner';
-import {
-  getStoredApiKey,
-  scanCheckoutScreenshot,
-  setStoredApiKey,
-} from './services/visionScanner';
+import type { DemoPreset, ExtractedScreenshotData } from './services/visionScanner';
+import { loadSampleCheckout, scanCheckoutScreenshot } from './services/visionScanner';
+import { DEMO_PRESETS } from './data/samplePresets';
+import { VerifyExtractedValues } from './components/VerifyExtractedValues';
+import { LandingHero } from './components/LandingHero';
+import { SiteFooter } from './components/SiteFooter';
+import { AboutPage } from './pages/AboutPage';
+import { DisclaimerPage } from './pages/DisclaimerPage';
+import { GuidelinesPage } from './pages/GuidelinesPage';
+import { MethodologyPage } from './pages/MethodologyPage';
+import { NotFoundPage } from './pages/NotFoundPage';
+import { PrivacyPage } from './pages/PrivacyPage';
+import { ROUTE_CHANGE_EVENT, navigate } from './lib/router';
 
 const inputClass =
-  'w-full rounded-lg border border-blue-900/70 bg-[#070d18] px-3 py-2 text-sm text-white outline-none transition focus:border-blue-600 focus:ring-2 focus:ring-blue-100';
+  'w-full rounded-lg border border-white/10 bg-[#0b0d12] px-3 py-2 text-sm text-white outline-none transition focus:border-amber-400 focus:ring-2 focus:ring-amber-400/25';
 const severityStyles: Record<string, string> = {
   CRITICAL: 'border-rose-500/40 bg-rose-500/10 text-rose-300',
-  HIGH: 'border-amber-500/40 bg-amber-500/10 text-amber-300',
-  MEDIUM: 'border-blue-500/30 bg-blue-500/10 text-blue-200',
+  HIGH: 'border-amber-500/40 bg-amber-400/10 text-amber-300',
+  MEDIUM: 'border-amber-500/30 bg-amber-400/10 text-amber-200',
 };
 
 type MenuTab = 'CUSTOM_EMI' | 'BANKS';
@@ -100,6 +108,8 @@ function readFilePreview(file: File): Promise<string> {
 
 export default function App() {
   /* ------------------------------ navigation ----------------------------- */
+  /** Landing lives on `/`; every other path renders the scanner shell. */
+  const [route, setRoute] = useState<string>(() => window.location.pathname);
   const [isMenuOpen, setIsMenuOpen] = useState(false);
   const [activeMenuTab, setActiveMenuTab] = useState<MenuTab>('CUSTOM_EMI');
 
@@ -115,7 +125,10 @@ export default function App() {
   const [showDetail, setShowDetail] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const [groqApiKey, setGroqApiKey] = useState(() => getStoredApiKey());
+  /** Which bundled real checkout is on screen, if any. */
+  const [activePresetId, setActivePresetId] = useState<string | null>(null);
+  /** false = replay the cached Vision output, true = re-read the sample image live. */
+  const [liveSampleRescan, setLiveSampleRescan] = useState(false);
 
   /* ------------------------------ bank data ------------------------------ */
   const [bankProfiles] = useState<BankEmiProfile[]>(() => getAllBankProfiles());
@@ -140,14 +153,13 @@ export default function App() {
       return;
     }
 
+    setActivePresetId(null);
     setIsScanning(true);
     setScanError(null);
-    setScanStatus('Initializing the on-device OCR engine…');
+    setScanStatus('Compressing the screenshot for the Vision model…');
 
     try {
-      const result = await scanCheckoutScreenshot(file, groqApiKey, (message) =>
-        setScanStatus(message),
-      );
+      const result = await scanCheckoutScreenshot(file, (message) => setScanStatus(message));
       setExtractedData(result);
       setSelectedPlanIndex(0);
       setShowDetail(false);
@@ -165,6 +177,40 @@ export default function App() {
     event.target.value = '';
   }
 
+  /**
+   * Runs a bundled real checkout through the same pipeline as an upload. The
+   * cached extraction keeps the demo instant and offline; the “Re-scan Live”
+   * toggle re-reads the actual JPEG through /api/scan.
+   */
+  async function handleLoadSample(preset: DemoPreset) {
+    setActivePresetId(preset.id);
+    setPreviewImageUrl(preset.sampleImageSrc);
+    setScanError(null);
+    setIsScanning(true);
+    setScanStatus(
+      liveSampleRescan ? 'Re-reading the sample through the Vision endpoint…' : 'Loading cached Vision output…',
+    );
+
+    try {
+      const result = await loadSampleCheckout(preset, {
+        live: liveSampleRescan,
+        onProgress: (message) => setScanStatus(message),
+      });
+      setExtractedData(result.extracted);
+      setSelectedPlanIndex(0);
+      setShowDetail(false);
+    } catch (error) {
+      setScanError(
+        `${(error as Error).message}${
+          liveSampleRescan ? ' Turn off “Re-scan Live” to use the cached extraction instead.' : ''
+        }`,
+      );
+    } finally {
+      setIsScanning(false);
+      setScanStatus('');
+    }
+  }
+
   function handleDrop(event: DragEvent<HTMLDivElement>) {
     event.preventDefault();
     setIsDragging(false);
@@ -174,6 +220,7 @@ export default function App() {
 
   function handleResetToHome() {
     setExtractedData(null);
+    setActivePresetId(null);
     setPreviewImageUrl(null);
     setSelectedPlanIndex(0);
     setShowDetail(false);
@@ -182,11 +229,45 @@ export default function App() {
     setIsScanning(false);
   }
 
+  /* -------------------------------- routing ------------------------------- */
+
+  // Browser back/forward — and in-app links — keep the view in sync with the path.
+  useEffect(() => {
+    const syncRoute = () => setRoute(window.location.pathname);
+    window.addEventListener('popstate', syncRoute);
+    window.addEventListener(ROUTE_CHANGE_EVENT, syncRoute);
+    return () => {
+      window.removeEventListener('popstate', syncRoute);
+      window.removeEventListener(ROUTE_CHANGE_EVENT, syncRoute);
+    };
+  }, []);
+
+  function goHome() {
+    handleResetToHome();
+    navigate('/');
+  }
+
+  function startNewUpload() {
+    handleResetToHome();
+    // The file input lives on the landing screen; open it once React commits.
+    window.setTimeout(() => fileInputRef.current?.click(), 60);
+  }
+
+  function startScan(withSample: boolean) {
+    if (withSample) void handleLoadSample(DEMO_PRESETS[0]);
+    navigate('/scan');
+  }
+
   /* ------------------------------ plan data ------------------------------ */
   const plans = useMemo(
     () =>
       extractedData
-        ? buildPlanOptions(extractedData, getBankProfileByKeyword, 'screenshot')
+        ? buildPlanOptions(
+            extractedData,
+            // The printed lender name wins; rawNotes often carry it in fine print.
+            (lenderName) => matchLenderProfile(lenderName, extractedData.rawNotes),
+            'screenshot',
+          )
         : [],
     // The registry is mutable, so a bank-list change must rebuild the plans.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -227,14 +308,17 @@ export default function App() {
 
     const screenshotFee = plan.processingFeeShownINR;
     const fee = screenshotFee ?? computeProcessingFeeBase(bank, price);
-    const feeSource = screenshotFee !== undefined ? 'screenshot' : 'lender database';
+    const feeSource = plan.feeSource;
 
     try {
       const calc = calculateEmiTruth({
         listedProductPrice: price,
         tenureMonths: tenure,
         isAdvertisedNoCostEmi: plan.isMarkedNoCost,
-        extractedUpfrontDiscount: plan.upfrontInterestDiscountShownINR,
+        // The merchant subvention only shrinks the bank's principal; the
+        // forfeited cash discount is what the shopper actually loses.
+        merchantSubvention: plan.upfrontInterestDiscountShownINR,
+        forfeitedCashDiscount: plan.forfeitedCashDiscountShownINR,
         extractedMonthlyEmi: plan.monthlyEmiShownINR,
         sneakedAddOnsTotal,
         bankProfile: bank,
@@ -253,6 +337,17 @@ export default function App() {
     return plan ? auditPlan(plan) : null;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [extractedData, plans, selectedPlanIndex, bankProfiles, sneakedAddOnsTotal]);
+
+  // A complaint only makes sense when something was actually hidden: a clear
+  // verdict, or a score of 78+ with no critical/high flag, means nothing to file.
+  const complaintApplies = useMemo(() => {
+    if (!activeAudit) return false;
+    const { verdict } = activeAudit;
+    return !(
+      verdict.clearlyDisclosed ||
+      (verdict.trustScore >= 78 && verdict.criticalCount + verdict.highCount === 0)
+    );
+  }, [activeAudit]);
 
   /** Every option on the page priced the same way, for the comparison table. */
   const comparisonRows = useMemo(
@@ -319,21 +414,41 @@ export default function App() {
   }
 
   /* --------------------------------- view -------------------------------- */
+  switch (route) {
+    case '/':
+      return (
+        <LandingHero onStartScan={() => startScan(false)} onTrySample={() => startScan(true)} />
+      );
+    case '/methodology':
+      return <MethodologyPage />;
+    case '/guidelines':
+      return <GuidelinesPage />;
+    case '/privacy':
+      return <PrivacyPage />;
+    case '/disclaimer':
+      return <DisclaimerPage />;
+    case '/about':
+      return <AboutPage />;
+    case '/scan':
+      break;
+    default:
+      return <NotFoundPage />;
+  }
+
   return (
-    <div className="relative flex min-h-screen flex-col font-sans text-white selection:bg-blue-600 selection:text-white">
+    <div className="relative flex min-h-screen flex-col font-sans text-white selection:bg-amber-400 selection:text-zinc-950">
       <LiveBlueHoverBackground />
-      <header className="sticky top-0 z-30 border-b border-blue-950/70 bg-[#03060c]/90 backdrop-blur">
+      <header className="sticky top-0 z-30 border-b border-white/10 bg-[#07080b]/90 backdrop-blur">
         <div className="mx-auto flex w-full max-w-6xl items-center justify-between px-4 py-3.5 sm:px-6">
           <button
             type="button"
-            onClick={handleResetToHome}
-            className="flex items-center gap-2.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+            onClick={goHome}
+            aria-label="CheckMate home"
+            title="Back to the home page"
+            className="flex items-center gap-2.5 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-amber-400"
           >
-            <span className="grid h-9 w-9 place-items-center rounded-lg bg-blue-600 text-white shadow-sm">
-              <ShieldCheck size={18} />
-            </span>
             <span className="text-xl font-bold tracking-tight">
-              Check<span className="text-blue-400">Mate</span>
+              Check<span className="text-amber-400">Mate</span>
             </span>
           </button>
 
@@ -341,7 +456,7 @@ export default function App() {
             type="button"
             onClick={() => setIsMenuOpen(true)}
             aria-label="Open demos and options"
-            className="flex items-center gap-2 rounded-lg border border-blue-950/70 bg-[#070d18] px-3.5 py-2 text-sm font-medium text-slate-300 shadow-sm transition hover:bg-[#0a1322]"
+            className="flex items-center gap-2 rounded-lg border border-white/10 bg-[#0b0d12] px-3.5 py-2 text-sm font-medium text-slate-300 shadow-sm transition hover:bg-[#101217]"
           >
             <span className="hidden text-[11px] font-semibold uppercase tracking-wider text-slate-400 sm:inline">
               Demos &amp; options
@@ -355,7 +470,8 @@ export default function App() {
         {!extractedData ? (
           <section className="flex min-h-[calc(100vh-8rem)] flex-col items-center justify-center py-8">
             <h1 className="text-center text-5xl font-black tracking-tight text-white sm:text-7xl">
-              <span className="text-blue-500">#</span>AbHogaAsliHisab
+              <span className="text-amber-500">#</span>AbHoga
+              <span className="bg-gradient-to-br from-amber-200 via-amber-300 to-yellow-400 bg-clip-text text-transparent">AsliHisab</span>
             </h1>
 
             <div
@@ -378,20 +494,20 @@ export default function App() {
               }}
               onDragLeave={() => setIsDragging(false)}
               onDrop={handleDrop}
-              className={`mt-10 w-full max-w-xl cursor-pointer rounded-2xl border-2 border-dashed px-6 py-14 text-center outline-none transition focus-visible:ring-2 focus-visible:ring-blue-500 ${
+              className={`mt-10 w-full max-w-xl cursor-pointer rounded-2xl border-2 border-dashed px-6 py-14 text-center outline-none transition focus-visible:ring-2 focus-visible:ring-amber-400 ${
                 isDragging
-                  ? 'border-blue-500 bg-blue-950/40'
-                  : 'border-blue-900/70 bg-[#050a13]/60 hover:border-blue-600 hover:bg-[#07101d]/80'
+                  ? 'border-amber-400 bg-amber-400/10'
+                  : 'border-amber-400/40 bg-[#0b0c10]/70 hover:border-amber-400 hover:bg-amber-400/[0.04]'
               }`}
             >
               {isScanning ? (
                 <>
-                  <Loader2 size={32} className="mx-auto animate-spin text-blue-400" />
+                  <Loader2 size={32} className="mx-auto animate-spin text-amber-400" />
                   <p className="mt-4 text-sm font-semibold text-slate-200">{scanStatus}</p>
                 </>
               ) : (
                 <>
-                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-blue-600 text-white">
+                  <span className="mx-auto grid h-14 w-14 place-items-center rounded-full bg-amber-400 text-zinc-950 shadow-[0_10px_34px_-10px_rgba(250,204,21,0.6)]">
                     <Upload size={24} />
                   </span>
                   <p className="mt-4 text-sm font-semibold text-slate-100">Drop a screenshot here</p>
@@ -407,12 +523,73 @@ export default function App() {
               />
             </div>
 
+            <p className="mt-3 flex flex-wrap items-center justify-center gap-x-1.5 gap-y-1 text-center text-[11px] leading-relaxed text-slate-500">
+              <span aria-hidden="true">🔒</span>
+              Ephemeral scan • Never stored on servers • Crop out personal info before uploading
+            </p>
+
             {scanError ? (
               <p className="mt-4 flex max-w-xl items-start gap-2 rounded-lg border border-rose-900/60 bg-rose-950/40 px-3 py-2 text-left text-xs leading-relaxed text-rose-300">
                 <AlertTriangle size={14} className="mt-0.5 shrink-0" />
                 {scanError}
               </p>
             ) : null}
+
+            <div className="mt-8 w-full max-w-xl">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                  <Sparkles size={13} /> Or load a real checkout sample
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setLiveSampleRescan((next) => !next)}
+                  aria-pressed={liveSampleRescan}
+                  className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10.5px] font-semibold transition ${
+                    liveSampleRescan
+                      ? 'border-amber-500 bg-amber-400/20 text-amber-200'
+                      : 'border-white/10 text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <RefreshCw size={11} /> Re-scan Live
+                </button>
+              </div>
+
+              <div className="mt-2 grid gap-2 sm:grid-cols-3">
+                {DEMO_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    disabled={isScanning}
+                    onClick={() => void handleLoadSample(preset)}
+                    className={`overflow-hidden rounded-xl border text-left transition disabled:opacity-50 ${
+                      activePresetId === preset.id
+                        ? 'border-amber-500 bg-amber-400/15'
+                        : 'border-white/10 bg-[#07080b] hover:border-amber-400/40'
+                    }`}
+                  >
+                    <img
+                      src={preset.sampleImageSrc}
+                      alt={`${preset.title} sample screenshot`}
+                      className="h-24 w-full border-b border-white/10 object-cover object-top"
+                    />
+                    <span className="block px-2.5 py-2">
+                      <span className="block text-[11px] font-semibold leading-snug text-slate-100">
+                        {preset.title}
+                      </span>
+                      <span className="mt-0.5 block text-[10px] leading-snug text-slate-500">
+                        {preset.subtitle}
+                      </span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+
+              <p className="mt-2 text-[10.5px] leading-relaxed text-slate-500">
+                {liveSampleRescan
+                  ? 'Each sample image is sent through the live Vision endpoint, exactly like an upload.'
+                  : 'Cached Vision output for these exact images — instant, works without a key. Switch on “Re-scan Live” to run the real pipeline.'}
+              </p>
+            </div>
           </section>
         ) : (
           <>
@@ -426,33 +603,58 @@ export default function App() {
                   <ArrowLeft size={14} /> Scan another screenshot
                 </button>
                 <span className="text-[11px] font-medium text-slate-500">
-                  Read on-device ·{' '}
-                  {extractedData.emiOptionsShown.length} plan
-                  {extractedData.emiOptionsShown.length === 1 ? '' : 's'} found
+                  {extractedData.scannerEngineUsed ?? 'Vision extraction'} ·{' '}
+                  {plans.length} plan{plans.length === 1 ? '' : 's'} found
                 </span>
               </div>
 
               {!activeAudit ? (
-                <div className="rounded-2xl border border-amber-900/60 bg-amber-950/30 p-6 text-sm text-amber-200">
+                <div className="rounded-2xl border border-white/10 bg-amber-400/5 p-6 text-sm text-amber-200">
                   <p className="flex items-center gap-2 font-semibold">
                     <AlertTriangle size={16} /> No auditable EMI plan found
                   </p>
                   <p className="mt-1 text-xs leading-relaxed">
-                    The screenshot did not contain a lender, tenure and instalment the parser could
-                    use. Try a sharper image, or enter the figures yourself under Custom EMI
-                    breakdown.
+                    The Vision model could not read a lender, tenure and instalment from this
+                    screenshot. Upload a sharper image, load one of the bundled real checkouts, or
+                    enter the figures yourself.
                   </p>
+                  <div className="mt-4 flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      onClick={startNewUpload}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-500 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-300"
+                    >
+                      <Upload size={13} /> Upload Another Screenshot
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveMenuTab('CUSTOM_EMI');
+                        setIsMenuOpen(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.04] px-4 py-2 text-xs font-semibold text-slate-200 transition hover:border-amber-400/40 hover:text-white"
+                    >
+                      <Sliders size={13} /> Enter Plan Manually
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadSample(DEMO_PRESETS[0])}
+                      className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold text-slate-400 transition hover:text-white"
+                    >
+                      <Sparkles size={13} /> Try a Real Sample
+                    </button>
+                  </div>
 
                   {extractedData.detectedLenderFees && extractedData.detectedLenderFees.length > 0 ? (
-                    <div className="mt-4 rounded-xl border border-blue-900/60 bg-[#080f1b] p-4">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-400">
+                    <div className="mt-4 rounded-xl border border-white/10 bg-[#101217] p-4">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-400">
                         Lenders and bank processing fees read from this page
                       </p>
                       <ul className="mt-2 grid gap-1.5 sm:grid-cols-2">
                         {extractedData.detectedLenderFees.map((lender) => (
                           <li
                             key={lender.lenderName}
-                            className="flex items-center justify-between gap-3 border-b border-blue-950/60 pb-1 text-[11.5px] text-slate-300 last:border-0"
+                            className="flex items-center justify-between gap-3 border-b border-white/10 pb-1 text-[11.5px] text-slate-300 last:border-0"
                           >
                             <span className="min-w-0 truncate">{lender.lenderName}</span>
                             <span className="shrink-0 tabular-nums text-white">
@@ -460,7 +662,7 @@ export default function App() {
                                 ? 'fee not shown'
                                 : formatINR(lender.processingFeeINR)}
                               {lender.ratesShownPa.length > 0 ? (
-                                <span className="ml-2 text-blue-300">
+                                <span className="ml-2 text-amber-300">
                                   {lender.ratesShownPa.map((rate) => formatPercent(rate)).join(' / ')}
                                 </span>
                               ) : null}
@@ -490,7 +692,7 @@ export default function App() {
                   ) : (
                     <>
                   {/* 1 — the screenshot that was scanned ---------------------- */}
-                  <section className="overflow-hidden rounded-3xl border border-blue-950/60 bg-[#060b14]">
+                  <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#0b0c10]">
                     {previewImageUrl ? (
                       <div className="flex justify-center bg-black/30 px-4 py-4">
                         <img
@@ -504,9 +706,9 @@ export default function App() {
                         <ScanLine size={30} />
                       </div>
                     )}
-                    <div className="flex flex-wrap items-end justify-between gap-4 border-t border-blue-950/50 px-5 py-4">
+                    <div className="flex flex-wrap items-end justify-between gap-4 border-t border-white/10 px-5 py-4">
                       <div className="min-w-0 flex-1">
-                        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-blue-400">
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-amber-400">
                           {extractedData.platformName}
                         </p>
                         <h1 className="mt-1 text-base font-semibold leading-snug text-white">
@@ -524,8 +726,52 @@ export default function App() {
                     </div>
                   </section>
 
+                  {/* 1b — switch between the tenures the page listed ---------- */}
+                  {plans.length > 1 ? (
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="mr-1 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-500">
+                          Detected plans
+                        </span>
+                      {plans.map((plan, index) => (
+                        <button
+                          key={plan.key}
+                          type="button"
+                          onClick={() => setSelectedPlanIndex(index)}
+                          aria-pressed={index === selectedPlanIndex}
+                          className={`num inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] font-semibold tabular-nums transition ${
+                            index === selectedPlanIndex
+                              ? 'border-amber-500 bg-amber-400/15 text-amber-200'
+                              : 'border-white/10 text-slate-400 hover:border-amber-400/40 hover:text-white'
+                          }`}
+                        >
+                          {plan.tenureMonths}m •{' '}
+                          {plan.isMarkedNoCost
+                            ? 'No-Cost'
+                            : plan.nominalInterestRateShownPa
+                              ? `${Number(plan.nominalInterestRateShownPa.toFixed(2))}%`
+                              : 'Standard'}{' '}
+                          • {formatINR(plan.monthlyEmiShownINR)}
+                        </button>
+                      ))}
+                    </div>
+                    {!extractedData.hasExplicitPlanSelection ? (
+                      <p className="text-[10.5px] leading-relaxed text-slate-500">
+                        No plan was selected in the screenshot — pick any detected tenure below.
+                      </p>
+                    ) : null}
+                    </div>
+                  ) : null}
+
+                  {/* 1c — the extraction, editable before the audit ----------- */}
+                  <VerifyExtractedValues
+                    extracted={extractedData}
+                    planIndex={selectedPlanIndex}
+                    onChange={(next) => setExtractedData(next)}
+                  />
+
                   {/* 2 — plan summary as text boxes -------------------------- */}
-                  <section className="rounded-3xl border border-blue-950/60 bg-[#060b14] p-5">
+                  <section className="rounded-3xl border border-white/10 bg-[#0b0c10] p-5">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h2 className="text-sm font-semibold text-white">The EMI plan</h2>
                       <div className="flex flex-wrap items-center gap-1.5">
@@ -533,7 +779,7 @@ export default function App() {
                           <button
                             type="button"
                             onClick={() => setShowDetail(false)}
-                            className="flex items-center gap-1.5 rounded-full border border-blue-800/70 bg-blue-950/30 px-3 py-1 text-[11px] font-semibold text-blue-300 transition hover:border-blue-600 hover:text-blue-200"
+                            className="flex items-center gap-1.5 rounded-full border border-amber-400/30 bg-amber-400/5 px-3 py-1 text-[11px] font-semibold text-amber-300 transition hover:border-amber-400 hover:text-amber-200"
                           >
                             <Table2 size={12} /> Compare all {comparisonRows.length} options
                           </button>
@@ -544,7 +790,7 @@ export default function App() {
                             setActiveMenuTab('CUSTOM_EMI');
                             setIsMenuOpen(true);
                           }}
-                          className="flex items-center gap-1.5 rounded-full border border-blue-950/70 px-3 py-1 text-[11px] font-semibold text-slate-400 transition hover:border-blue-700 hover:text-white"
+                          className="flex items-center gap-1.5 rounded-full border border-white/10 px-3 py-1 text-[11px] font-semibold text-slate-400 transition hover:border-amber-400/40 hover:text-white"
                         >
                           <Sliders size={12} /> Custom EMI breakdown
                         </button>
@@ -560,8 +806,8 @@ export default function App() {
                             onClick={() => setSelectedPlanIndex(index)}
                             className={`rounded-full border px-3 py-1 text-[11px] font-semibold transition ${
                               index === selectedPlanIndex
-                                ? 'border-blue-500 bg-blue-600/15 text-blue-200'
-                                : 'border-blue-950/70 text-slate-400 hover:text-white'
+                                ? 'border-amber-500 bg-amber-400/15 text-amber-200'
+                                : 'border-white/10 text-slate-400 hover:text-white'
                             }`}
                           >
                             {plan.lenderName} · {plan.tenureMonths}m
@@ -571,7 +817,7 @@ export default function App() {
                     ) : null}
 
                     <dl className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Lender
                         </dt>
@@ -583,7 +829,7 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Tenure
                         </dt>
@@ -595,7 +841,7 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Monthly EMI
                         </dt>
@@ -607,7 +853,7 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Interest rate
                         </dt>
@@ -620,7 +866,7 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Processing fee
                         </dt>
@@ -628,11 +874,14 @@ export default function App() {
                           {formatINR(activeAudit.calc.processingFeeBase)}
                         </dd>
                         <p className="mt-0.5 text-[10px] text-slate-500">
-                          + {formatINR(activeAudit.calc.gstOnProcessingFee)} GST · {activeAudit.feeSource}
+                          + {formatINR(activeAudit.calc.gstOnProcessingFee)} GST ·{' '}
+                          {activeAudit.feeSource === 'screenshot'
+                            ? 'printed on screen'
+                            : 'estimated bank fee (not shown on screen)'}
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Upfront interest discount
                         </dt>
@@ -649,8 +898,8 @@ export default function App() {
                       </div>
                     </dl>
 
-                    <div className="mt-2.5 grid gap-2.5 sm:grid-cols-3">
-                      <div className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-3.5 py-3">
+                    <div className="mt-2.5 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
                         <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
                           Advertised rate
                         </dt>
@@ -666,15 +915,32 @@ export default function App() {
                         </p>
                       </div>
 
-                      <div className="rounded-xl border border-blue-500/50 bg-blue-600/15 px-3.5 py-3">
-                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-blue-300">
-                          True effective APR
+                      <div className="rounded-xl border border-amber-500/50 bg-amber-400/15 px-3.5 py-3">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-amber-300">
+                          True nominal cost (p.a.)
                         </dt>
                         <dd className="mt-1 text-lg font-semibold tabular-nums text-white">
-                          {formatPercent(activeAudit.calc.trueEffectiveAprPercent)}
+                          {formatPercent(activeAudit.calc.trueNominalApr)}
                         </dd>
-                        <p className="mt-0.5 text-[10px] text-blue-300/80">
-                          Every fee and GST, annualised
+                        <p className="mt-0.5 text-[10px] text-amber-300/80">
+                          vs{' '}
+                          {activeAudit.calc.isAdvertisedNoCostEmi
+                            ? '0%'
+                            : formatPercent(activeAudit.calc.nominalRatePa)}{' '}
+                          banner · {activeAudit.calc.aprGapPercent >= 0 ? '+' : '−'}
+                          {Math.abs(activeAudit.calc.aprGapPercent).toFixed(1)} pp
+                        </p>
+                      </div>
+
+                      <div className="rounded-xl border border-white/10 bg-[#101217] px-3.5 py-3">
+                        <dt className="text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                          Effective Annual Cost (EAR)
+                        </dt>
+                        <dd className="mt-1 text-lg font-semibold tabular-nums text-white">
+                          {formatPercent(activeAudit.calc.trueEffectiveApr)}
+                        </dd>
+                        <p className="mt-0.5 text-[10px] text-slate-500">
+                          Monthly compounding applied
                         </p>
                       </div>
 
@@ -690,9 +956,13 @@ export default function App() {
                         </p>
                       </div>
                     </div>
+                    <p className="mt-2 text-[10.5px] leading-relaxed text-slate-500">
+                      Nominal rate matches how banks quote annual interest (monthly rate × 12);
+                      Effective Annual Rate (EAR) includes monthly compounding.
+                    </p>
 
                     {activeAudit.rateInfo.source === 'lender database' ? (
-                      <p className="mt-3 rounded-xl border border-amber-900/50 bg-amber-950/20 px-3 py-2 text-[10.5px] leading-relaxed text-amber-200/90">
+                      <p className="mt-3 rounded-xl border border-amber-400/20 bg-amber-400/5 px-3 py-2 text-[10.5px] leading-relaxed text-amber-200/90">
                         {activeAudit.plan.isMarkedNoCost
                           ? 'The page claims No-Cost EMI but prints no rate or upfront discount, so the bank rate cannot be derived from the image. The stored lender rule is used.'
                           : 'The screenshot prints no interest rate, and its instalment does not imply one, so the stored lender rule is used.'}{' '}
@@ -702,7 +972,7 @@ export default function App() {
                   </section>
 
                   {/* 3 — full calculation + pie ------------------------------ */}
-                  <section className="rounded-3xl border border-blue-950/60 bg-[#060b14] p-5">
+                  <section className="rounded-3xl border border-white/10 bg-[#0b0c10] p-5">
                     <h2 className="text-sm font-semibold text-white">How the money adds up</h2>
                     <p className="mt-0.5 text-xs text-slate-500">
                       Cash price against everything the instalment scheme actually charges.
@@ -710,7 +980,7 @@ export default function App() {
 
                     <div className="mt-5 grid gap-6 lg:grid-cols-[minmax(0,1fr)_290px]">
                       <div className="self-start">
-                        <div className="flex items-baseline justify-between border-b border-blue-950/60 pb-2 text-[12.5px]">
+                        <div className="flex items-baseline justify-between border-b border-white/10 pb-2 text-[12.5px]">
                           <span className="text-slate-300">Cash price</span>
                           <span className="font-semibold tabular-nums text-white">
                             {formatINR(activeAudit.calc.listedProductPrice)}
@@ -719,13 +989,13 @@ export default function App() {
 
                         {activeAudit.calc.upfrontMerchantDiscount > 0 ? (
                           <>
-                            <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                            <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                               <span className="text-slate-400">Merchant interest discount</span>
                               <span className="tabular-nums text-slate-300">
                                 −{formatINR(activeAudit.calc.upfrontMerchantDiscount)}
                               </span>
                             </div>
-                            <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                            <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                               <span className="text-slate-400">Amount financed by the bank</span>
                               <span className="tabular-nums text-white">
                                 {formatINR(activeAudit.calc.loanPrincipal)}
@@ -734,32 +1004,32 @@ export default function App() {
                           </>
                         ) : null}
 
-                        <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                        <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                           <span className="text-slate-400">Bank interest over {activeAudit.calc.tenureMonths} months</span>
                           <span className="tabular-nums text-white">
                             +{formatINR(activeAudit.calc.totalBankInterest)}
                           </span>
                         </div>
-                        <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                        <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                           <span className="text-slate-400">GST on that interest (18%)</span>
                           <span className="tabular-nums text-amber-300">
                             +{formatINR(activeAudit.calc.totalGstOnInterest)}
                           </span>
                         </div>
-                        <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                        <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                           <span className="text-slate-400">Processing fee</span>
                           <span className="tabular-nums text-white">
                             +{formatINR(activeAudit.calc.processingFeeBase)}
                           </span>
                         </div>
-                        <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                        <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                           <span className="text-slate-400">GST on the processing fee</span>
                           <span className="tabular-nums text-amber-300">
                             +{formatINR(activeAudit.calc.gstOnProcessingFee)}
                           </span>
                         </div>
                         {activeAudit.calc.sneakedAddOnsTotal > 0 ? (
-                          <div className="flex items-baseline justify-between border-b border-blue-950/60 py-2 text-[12.5px]">
+                          <div className="flex items-baseline justify-between border-b border-white/10 py-2 text-[12.5px]">
                             <span className="text-slate-400">Pre-ticked / drip charges</span>
                             <span className="tabular-nums text-white">
                               +{formatINR(activeAudit.calc.sneakedAddOnsTotal)}
@@ -767,7 +1037,7 @@ export default function App() {
                           </div>
                         ) : null}
 
-                        <div className="mt-1 flex items-baseline justify-between rounded-xl bg-blue-600/10 px-3 py-2.5 text-[13px]">
+                        <div className="mt-1 flex items-baseline justify-between rounded-xl bg-amber-400/10 px-3 py-2.5 text-[13px]">
                           <span className="font-semibold text-white">Total paid via EMI</span>
                           <span className="font-semibold tabular-nums text-white">
                             {formatINR(activeAudit.calc.totalPaidViaEmi)}
@@ -781,12 +1051,14 @@ export default function App() {
                         </div>
 
                         <p className="mt-3 text-[10.5px] leading-relaxed text-slate-500">
-                          Effective cost of credit: {formatPercent(activeAudit.calc.trueEffectiveAprPercent)} p.a.
-                          on {formatINR(activeAudit.calc.loanPrincipal)} financed — the headline says{' '}
+                          True nominal cost of credit: {formatPercent(activeAudit.calc.trueNominalApr)} p.a. on{' '}
+                          {formatINR(activeAudit.calc.loanPrincipal)} financed, directly comparable with the
+                          headline{' '}
                           {activeAudit.calc.isAdvertisedNoCostEmi
                             ? '0%'
-                            : `${formatPercent(activeAudit.calc.nominalRatePa)} p.a.`}
-                          .
+                            : `${formatPercent(activeAudit.calc.nominalRatePa)} p.a.`}{' '}
+                          — {formatPercent(activeAudit.calc.trueEffectiveApr)} EAR once monthly compounding is
+                          included.
                         </p>
                       </div>
 
@@ -800,7 +1072,7 @@ export default function App() {
                           {
                             label: 'Bank interest',
                             value: interestNotSubvented,
-                            color: '#2563eb',
+                            color: '#facc15',
                           },
                           {
                             label: 'GST on interest',
@@ -817,7 +1089,7 @@ export default function App() {
                           {
                             label: 'Add-ons',
                             value: activeAudit.calc.sneakedAddOnsTotal,
-                            color: '#38bdf8',
+                            color: '#f59e0b',
                           },
                         ].filter((segment) => segment.value > 0.5);
                         const total =
@@ -825,7 +1097,7 @@ export default function App() {
 
                         if (segments.length === 0) {
                           return (
-                            <p className="self-center rounded-xl border border-blue-900/50 bg-blue-950/20 px-4 py-3 text-[11px] leading-relaxed text-blue-200/80">
+                            <p className="self-center rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3 text-[11px] leading-relaxed text-amber-200/80">
                               Nothing is charged above the cash price on this plan.
                             </p>
                           );
@@ -851,7 +1123,7 @@ export default function App() {
                                 cy="70"
                                 r={radius}
                                 fill="none"
-                                stroke="#0f1b2d"
+                                stroke="#14161c"
                                 strokeWidth="18"
                               />
                               {segments.map((segment) => {
@@ -924,7 +1196,7 @@ export default function App() {
                     </div>
 
                     {activeAudit.calc.warnings.length > 0 ? (
-                      <div className="mt-4 space-y-1 border-t border-blue-950/60 pt-3">
+                      <div className="mt-4 space-y-1 border-t border-white/10 pt-3">
                         {activeAudit.calc.warnings.slice(0, 3).map((warning) => (
                           <p
                             key={warning}
@@ -939,7 +1211,7 @@ export default function App() {
                   </section>
 
                   {/* 4 — payment scheme ------------------------------------- */}
-                  <section className="overflow-hidden rounded-3xl border border-blue-950/60 bg-[#060b14]">
+                  <section className="overflow-hidden rounded-3xl border border-white/10 bg-[#0b0c10]">
                     <div className="flex flex-wrap items-baseline justify-between gap-2 px-5 pb-3 pt-5">
                       <h2 className="text-sm font-semibold text-white">The EMI payment scheme</h2>
                       <p className="text-[10.5px] text-slate-500">
@@ -948,7 +1220,7 @@ export default function App() {
                     </div>
                     <div className="max-h-80 overflow-auto">
                       <table className="w-full min-w-[660px] text-left text-[11px]">
-                        <thead className="sticky top-0 bg-[#050a13] text-[9.5px] uppercase tracking-wider text-slate-500">
+                        <thead className="sticky top-0 bg-[#07080b] text-[9.5px] uppercase tracking-wider text-slate-500">
                           <tr>
                             <th className="px-4 py-2 font-semibold">Month</th>
                             <th className="px-3 py-2 font-semibold">Opening</th>
@@ -960,7 +1232,7 @@ export default function App() {
                             <th className="px-3 py-2 font-semibold">Closing</th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-blue-950/40 tabular-nums text-slate-300">
+                        <tbody className="divide-y divide-white/5 tabular-nums text-slate-300">
                           {activeAudit.calc.schedule.map((row) => (
                             <tr key={row.month} className="hover:bg-white/[0.02]">
                               <td className="px-4 py-1.5 font-semibold text-white">
@@ -985,13 +1257,15 @@ export default function App() {
                   </section>
 
                   {/* 5 — trust rating, last -------------------------------- */}
-                  <section className="rounded-3xl border border-blue-950/60 bg-[#060b14] p-5">
+                  <section className="rounded-3xl border border-white/10 bg-[#0b0c10] p-5">
                     <div className="flex flex-wrap items-start justify-between gap-4">
                       <div>
                         <h2 className="text-sm font-semibold text-white">Trust rating</h2>
                         <p className="mt-1 max-w-md text-xs leading-relaxed text-slate-500">
-                          Scored against the CCPA dark-pattern guidelines and the RBI disclosure
-                          mandate. Higher is fairer to the shopper.
+                          Scored against the CCPA dark-pattern guidelines and the RBI credit-card
+                          disclosure direction. 90+ means the rate, the fee and the 18% GST treatment all
+                          appear on the page; a high but fully disclosed interest rate is not a dark
+                          pattern.
                         </p>
                       </div>
                       <div className="text-right">
@@ -999,9 +1273,9 @@ export default function App() {
                           className={`text-3xl font-bold tabular-nums ${
                             activeAudit.verdict.legalityScore < 60
                               ? 'text-rose-400'
-                              : activeAudit.verdict.legalityScore < 85
+                              : activeAudit.verdict.legalityScore < 90
                                 ? 'text-amber-300'
-                                : 'text-blue-400'
+                                : 'text-emerald-400'
                           }`}
                         >
                           {activeAudit.verdict.legalityScore}
@@ -1013,14 +1287,14 @@ export default function App() {
                       </div>
                     </div>
 
-                    <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#0f1b2d]">
+                    <div className="mt-4 h-1.5 w-full overflow-hidden rounded-full bg-[#14161c]">
                       <div
                         className={`h-full rounded-full ${
                           activeAudit.verdict.legalityScore < 60
                             ? 'bg-rose-500'
-                            : activeAudit.verdict.legalityScore < 85
+                            : activeAudit.verdict.legalityScore < 90
                               ? 'bg-amber-400'
-                              : 'bg-blue-500'
+                              : 'bg-emerald-400'
                         }`}
                         style={{ width: `${activeAudit.verdict.legalityScore}%` }}
                       />
@@ -1031,15 +1305,16 @@ export default function App() {
                     </p>
 
                     {activeAudit.verdict.violations.length === 0 ? (
-                      <p className="mt-4 rounded-xl border border-blue-900/60 bg-blue-950/30 px-3 py-2 text-xs text-blue-200">
-                        No forbidden promotion pattern was found in this screenshot.
+                      <p className="mt-4 rounded-xl border border-emerald-400/20 bg-emerald-400/5 px-3 py-2 text-xs text-emerald-200">
+                        No deceptive pattern detected — terms appear clearly disclosed. The disclosed rate,
+                        fee and GST account for the all-in cost, so no complaint is drafted.
                       </p>
                     ) : (
                       <div className="mt-4 space-y-2">
                         {activeAudit.verdict.violations.map((finding) => (
                           <article
                             key={finding.rule.ruleId}
-                            className="rounded-xl border border-blue-950/60 bg-[#080f1b] px-4 py-3"
+                            className="rounded-xl border border-white/10 bg-[#101217] px-4 py-3"
                           >
                             <div className="flex flex-wrap items-start justify-between gap-2">
                               <h3 className="text-xs font-semibold leading-snug text-white">
@@ -1072,19 +1347,22 @@ export default function App() {
                       </div>
                     )}
 
-                    <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-blue-950/60 pt-4">
-                      <p className="max-w-md text-[10.5px] leading-relaxed text-slate-500">
-                        A ready-to-file NCH 1915 complaint can be generated with the lender,
-                        month-by-month APR proof and the exact statute behind each finding.
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => setIsDisputeOpen(true)}
-                        className="flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-500"
-                      >
-                        <FileText size={14} /> Generate complaint dossier
-                      </button>
-                    </div>
+                    {complaintApplies ? (
+                      <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-white/10 pt-4">
+                        <p className="max-w-md text-[10.5px] leading-relaxed text-slate-500">
+                          A draft NCH 1915 complaint can be generated with the lender,
+                          month-by-month APR proof and the clause cited for each possible issue. Potential
+                          disclosure gap flagged by automated audit (not a formal legal determination).
+                        </p>
+                        <button
+                          type="button"
+                          onClick={() => setIsDisputeOpen(true)}
+                          className="flex items-center gap-1.5 rounded-xl bg-amber-400 px-4 py-2 text-xs font-semibold text-zinc-950 transition hover:bg-amber-500"
+                        >
+                          <FileText size={14} /> Generate complaint dossier
+                        </button>
+                      </div>
+                    ) : null}
                   </section>
                     </>
                   )}
@@ -1095,6 +1373,8 @@ export default function App() {
         )}
       </main>
 
+      <SiteFooter />
+
       {/* ---------------------------- drawer ---------------------------- */}
       {isMenuOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end">
@@ -1103,8 +1383,8 @@ export default function App() {
             onClick={() => setIsMenuOpen(false)}
             aria-hidden
           />
-          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-blue-950/70 bg-[#070d18] shadow-2xl">
-            <div className="flex items-start justify-between border-b border-blue-950/70 bg-[#050a13] px-5 py-4">
+          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-white/10 bg-[#0b0d12] shadow-2xl">
+            <div className="flex items-start justify-between border-b border-white/10 bg-[#07080b] px-5 py-4">
               <div>
                 <h2 className="text-base font-bold text-white">CheckMate control panel</h2>
                 <p className="text-xs text-slate-400">
@@ -1121,7 +1401,7 @@ export default function App() {
               </button>
             </div>
 
-            <div className="grid grid-cols-2 gap-1 border-b border-blue-950/70 bg-[#0a1322] p-2 text-xs font-semibold">
+            <div className="grid grid-cols-2 gap-1 border-b border-white/10 bg-[#101217] p-2 text-xs font-semibold">
               {(
                 [
                   { id: 'CUSTOM_EMI', label: 'Custom EMI breakdown', icon: Sliders },
@@ -1136,7 +1416,7 @@ export default function App() {
                     onClick={() => setActiveMenuTab(tab.id)}
                     className={`flex items-center justify-center gap-1.5 rounded-md py-2 transition ${
                       activeMenuTab === tab.id
-                        ? 'bg-[#070d18] text-blue-400 shadow-sm'
+                        ? 'border border-amber-400/30 bg-amber-400/10 text-amber-300 shadow-sm'
                         : 'text-slate-400 hover:text-white'
                     }`}
                   >
@@ -1159,7 +1439,7 @@ export default function App() {
                       {bankProfiles.map((bank) => (
                         <li
                           key={bank.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-blue-950/70 px-2.5 py-2 text-[11px]"
+                          className="flex items-center justify-between gap-2 rounded-lg border border-white/10 px-2.5 py-2 text-[11px]"
                         >
                           <span className="min-w-0">
                             <span className="block truncate font-semibold text-slate-100">
@@ -1170,7 +1450,7 @@ export default function App() {
                               interest {bank.gstOnMonthlyInterestPercent}%
                             </span>
                           </span>
-                          <span className="shrink-0 rounded-full bg-[#0a1322] px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-400">
+                          <span className="shrink-0 rounded-full bg-[#101217] px-1.5 py-0.5 text-[9px] font-bold uppercase text-slate-400">
                             {bank.isCustomUserAdded ? 'Custom' : 'Seed'}
                           </span>
                         </li>
@@ -1178,32 +1458,23 @@ export default function App() {
                     </ul>
                   </div>
 
-                  <p className="mt-4 rounded-xl border border-blue-950/70 bg-[#050a13] p-3 text-[10.5px] leading-relaxed text-slate-400">
+                  <p className="mt-4 rounded-xl border border-white/10 bg-[#07080b] p-3 text-[10.5px] leading-relaxed text-slate-400">
                     Lender rates, fees and GST treatment are managed centrally and can only be
                     added through the backend. This panel is read-only.
                   </p>
                 </>
               ) : null}
-              <div className="border-t border-blue-950/70 pt-4">
-                <label
-                  htmlFor="groq-key"
-                  className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300"
-                >
-                  <KeyRound size={13} /> Optional Groq cloud-vision key
-                </label>
-                <input
-                  id="groq-key"
-                  type="password"
-                  value={groqApiKey}
-                  onChange={(event) => setGroqApiKey(event.target.value)}
-                  onBlur={() => setStoredApiKey(groqApiKey)}
-                  placeholder="gsk_… (leave blank for on-device OCR)"
-                  className={`mt-1.5 ${inputClass}`}
-                />
+              <div className="border-t border-white/10 pt-4">
+                <p className="flex items-center gap-1.5 text-[11px] font-semibold text-slate-300">
+                  <KeyRound size={13} /> Vision model runs on the server
+                </p>
                 <p className="mt-1.5 text-[10.5px] leading-relaxed text-slate-400">
-                  Scanning always works without a key: Tesseract.js runs locally. A{' '}
-                  <span className="font-semibold">gsk_</span> key adds an open-weights
-                  Llama-4-Scout pass via Groq, falling back to local OCR on any error.
+                  Screenshots are compressed to a 1280px JPEG and posted to{' '}
+                  <span className="font-semibold">/api/scan</span>, which reads them with
+                  Qwen 3.8 27B on Groq and falls back to Gemini 3.5 Flash-Lite. Both keys
+                  (<span className="font-semibold">GROQ_API_KEY</span>,{' '}
+                  <span className="font-semibold">GEMINI_API_KEY</span>) live in the deployment
+                  environment and are never exposed to the browser.
                 </p>
               </div>
             </div>
@@ -1247,7 +1518,7 @@ export default function App() {
           ref={disputeRef}
           readOnly
           value={disputeLetterText}
-          className="mt-3 h-[46vh] w-full resize-none rounded-lg border border-blue-950/70 bg-[#050a13] p-3 font-mono text-[10.5px] leading-relaxed text-slate-100 outline-none"
+          className="mt-3 h-[46vh] w-full resize-none rounded-lg border border-white/10 bg-[#07080b] p-3 font-mono text-[10.5px] leading-relaxed text-slate-100 outline-none"
         />
       </LightModal>
     </div>
@@ -1263,8 +1534,8 @@ function ActionButton(props: {
 }) {
   const { children, onClick, variant = 'primary', type = 'button', className = '' } = props;
   const variants = {
-    primary: 'bg-blue-600 text-white hover:bg-blue-500',
-    outline: 'border border-blue-900/70 bg-[#070d18] text-slate-300 hover:bg-[#0a1322]',
+    primary: 'bg-amber-400 text-zinc-950 font-semibold hover:bg-amber-500',
+    outline: 'border border-white/10 bg-[#0b0d12] text-slate-300 hover:bg-[#101217]',
   };
   return (
     <button
@@ -1293,9 +1564,9 @@ function LightModal(props: {
         role="dialog"
         aria-modal="true"
         aria-label={title}
-        className="my-4 w-full max-w-3xl rounded-2xl border border-blue-950/70 bg-[#070d18] shadow-2xl"
+        className="my-4 w-full max-w-3xl rounded-2xl border border-white/10 bg-[#0b0d12] shadow-2xl"
       >
-        <header className="flex items-start justify-between gap-4 border-b border-blue-950/70 px-5 py-4">
+        <header className="flex items-start justify-between gap-4 border-b border-white/10 px-5 py-4">
           <div>
             <h2 className="text-base font-bold text-white">{title}</h2>
             {subtitle ? (
@@ -1306,13 +1577,13 @@ function LightModal(props: {
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#0a1322] hover:text-white"
+            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-[#101217] hover:text-white"
           >
             <X size={16} />
           </button>
         </header>
         <div className="max-h-[70vh] overflow-y-auto px-5 py-4">{children}</div>
-        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-blue-950/70 bg-[#050a13] px-5 py-3">
+        <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-white/10 bg-[#07080b] px-5 py-3">
           {footer}
         </footer>
       </div>

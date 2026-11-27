@@ -12,11 +12,15 @@ export interface PlanOption {
   monthlyEmiShownINR: number;
   isMarkedNoCost: boolean;
   upfrontInterestDiscountShownINR?: number;
+  /** Cash-only instant discount lost by taking EMI (not the subvention). */
+  forfeitedCashDiscountShownINR?: number;
   nominalInterestRateShownPa?: number;
   processingFeeShownINR?: number;
   /** Resolved lender record used for the audit. */
   profile: BankEmiProfile;
   source: 'screenshot' | 'preset';
+  /** Whether the fee was printed on the screenshot or estimated from the DB. */
+  feeSource: 'screenshot' | 'estimated';
 }
 
 export interface AuditOverrides {
@@ -45,10 +49,12 @@ export function buildPlanOptions(
     monthlyEmiShownINR: option.monthlyEmiShownINR,
     isMarkedNoCost: option.isMarkedNoCost,
     upfrontInterestDiscountShownINR: option.upfrontInterestDiscountShownINR,
+    forfeitedCashDiscountShownINR: option.forfeitedCashDiscountShownINR,
     nominalInterestRateShownPa: option.nominalInterestRateShownPa,
     processingFeeShownINR: option.processingFeeShownINR,
     profile: resolveProfile(option.bankOrLenderName),
     source,
+    feeSource: option.processingFeeShownINR !== undefined ? 'screenshot' : 'estimated',
   }));
 }
 

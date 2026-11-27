@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 
 /**
- * Dark grid backdrop that lights up in electric blue under the cursor.
+ * Obsidian grid backdrop that lights up in warm CheckMate gold under the cursor.
  *
  * Purely decorative: fixed, pointer-events-none and painted behind every panel,
  * so it never intercepts a click or a drag-drop onto the scanner.
@@ -109,9 +109,9 @@ export function LiveBlueHoverBackground() {
 
       if (vigor > 0.02 && mx > -500 && my > -500) {
         const spotlight = context.createRadialGradient(mx, my, 10, mx, my, hoverRadius * 1.35);
-        spotlight.addColorStop(0, `rgba(37, 99, 235, ${0.24 * vigor})`);
-        spotlight.addColorStop(0.45, `rgba(59, 130, 246, ${0.09 * vigor})`);
-        spotlight.addColorStop(1, 'rgba(3, 7, 18, 0)');
+        spotlight.addColorStop(0, `rgba(250, 204, 21, ${0.22 * vigor})`);
+        spotlight.addColorStop(0.45, `rgba(245, 158, 11, ${0.1 * vigor})`);
+        spotlight.addColorStop(1, 'rgba(6, 7, 10, 0)');
         context.fillStyle = spotlight;
         context.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -131,9 +131,9 @@ export function LiveBlueHoverBackground() {
             const intensity = Math.pow(1 - distance / hoverRadius, 1.6);
 
             if (intensity > 0.12) {
-              context.fillStyle = `rgba(37, 99, 235, ${intensity * 0.14 * vigor})`;
+              context.fillStyle = `rgba(250, 204, 21, ${intensity * 0.16 * vigor})`;
               context.fillRect(x - cell / 2, y - cell / 2, cell - 2, cell - 2);
-              context.strokeStyle = `rgba(59, 130, 246, ${intensity * 0.45 * vigor})`;
+              context.strokeStyle = `rgba(245, 158, 11, ${intensity * 0.42 * vigor})`;
               context.lineWidth = 1;
               context.strokeRect(x - cell / 2, y - cell / 2, cell - 2, cell - 2);
             }
@@ -142,7 +142,7 @@ export function LiveBlueHoverBackground() {
             const wave = Math.sin(col * 0.35 + time) * Math.cos(row * 0.35 + time) * 0.5 + 0.5;
             context.beginPath();
             context.arc(x, y, 1.1, 0, Math.PI * 2);
-            context.fillStyle = `rgba(148, 163, 184, ${0.06 + wave * 0.06})`;
+            context.fillStyle = `rgba(214, 176, 90, ${0.05 + wave * 0.05})`;
             context.fill();
           }
         }
@@ -174,14 +174,14 @@ export function LiveBlueHoverBackground() {
       ref={canvasRef}
       aria-hidden="true"
       className="pointer-events-none fixed inset-0 z-0"
-      style={{ background: 'radial-gradient(circle at 50% 15%, #0b1528 0%, #030712 75%)' }}
+      style={{ background: 'radial-gradient(circle at 50% 15%, #121017 0%, #06070a 75%)' }}
     />
   );
 }
 
 /**
  * Comet tail: the recent eased positions are stroked as a chain of segments that
- * thin, dim and narrow with age, so motion leaves a short blue streak behind it.
+ * thin, dim and narrow with age, so motion leaves a short golden streak behind it.
  */
 function drawTail(
   context: CanvasRenderingContext2D,
@@ -204,7 +204,7 @@ function drawTail(
     context.beginPath();
     context.moveTo(from.x, from.y);
     context.lineTo(to.x, to.y);
-    context.strokeStyle = `rgba(96, 165, 250, ${alpha})`;
+    context.strokeStyle = `rgba(250, 204, 21, ${alpha})`;
     context.lineWidth = 0.8 + progress * progress * 10;
     context.stroke();
   }
@@ -216,8 +216,8 @@ function drawTail(
     const radius = 1.2 + progress * 4;
     const alpha = Math.pow(progress, 2) * 0.55 * vigor;
     const glow = context.createRadialGradient(point.x, point.y, 0, point.x, point.y, radius * 2.4);
-    glow.addColorStop(0, `rgba(191, 219, 254, ${alpha})`);
-    glow.addColorStop(1, 'rgba(59, 130, 246, 0)');
+    glow.addColorStop(0, `rgba(254, 240, 138, ${alpha})`);
+    glow.addColorStop(1, 'rgba(245, 158, 11, 0)');
     context.fillStyle = glow;
     context.beginPath();
     context.arc(point.x, point.y, radius * 2.4, 0, Math.PI * 2);
